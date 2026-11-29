@@ -86,6 +86,10 @@ Jobs that do not follow the layout yet:
   the backend tests in a fresh virtual environment and compares the commit with the host's `DEPLOYED_REVISION`.
   `deploy-production` then asks for approval and runs the script, which stops the backend for about a minute,
   applies migrations and rolls back by itself. There is no stage-only mode, because the script has none.
+  `EXISTING_TRAVEL_TIME_FAILURE_AT` (usually empty) passes the exact `lastFinishedAt` of a diagnosed TDX weekly
+  travel-time failure to the script as `TAIWAN_BUS_EXISTING_TRAVEL_TIME_FAILURE_AT`. The script then requires the
+  retained data to be fresh and complete and travel-time health to stay exactly that failure or recover; anything
+  else still rolls back (the repository's `docs/SQL_DATABASE_OPERATIONS.md`). The approval message names it.
 - **Old staged releases.** `web/hongyu-portal/deploy`, `web/share-notes/deploy`, `web/readerplay/deploy` and
   `web/veil-backend/deploy` prune after every staging and activation: besides the live release and the one just
   staged or activated (for hongyu also the release that holds `.env` and the rollback target), the newest five

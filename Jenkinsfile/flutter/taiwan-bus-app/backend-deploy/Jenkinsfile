@@ -21,6 +21,11 @@ pipeline {
                 description: 'main, or a full commit SHA already on main')
         choice(name: 'MODE', choices: ['verify-only', 'deploy-production'],
                 description: 'Check and compare only, or run the deploy script after an approval')
+        string(name: 'EXISTING_TRAVEL_TIME_FAILURE_AT', defaultValue: '', trim: true,
+                description: 'Usually empty. To deploy while the weekly TDX travel-time sync has a diagnosed failure: ' +
+                        'its exact lastFinishedAt from /api/health/travel-time, e.g. 2026-11-29T19:24:32+08:00 ' +
+                        '(passed to deploy.sh as TAIWAN_BUS_EXISTING_TRAVEL_TIME_FAILURE_AT; see the repository\'s ' +
+                        'docs/SQL_DATABASE_OPERATIONS.md)')
     }
 
     environment {
@@ -39,6 +44,12 @@ pipeline {
                         script {
                             if (!(params.MODE in ['verify-only', 'deploy-production'])) {
                                 error('Choose a supported mode')
+                            }
+                            // Empty on the first build after this parameter was added, and whenever it isn't wanted.
+                            env.KNOWN_TRAVEL_TIME_FAILURE = (params.EXISTING_TRAVEL_TIME_FAILURE_AT ?: '').trim()
+                            if (env.KNOWN_TRAVEL_TIME_FAILURE &&
+                                    !(env.KNOWN_TRAVEL_TIME_FAILURE ==~ /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?[+-]\d{2}:\d{2}/)) {
+                                error('EXISTING_TRAVEL_TIME_FAILURE_AT must be an exact lastFinishedAt with its UTC offset')
                             }
                         }
                         deleteDir()
@@ -99,7 +110,9 @@ echo "Commit $RELEASE_COMMIT; deployed revision: $deployed; $difference"
                 timeout(time: 30, unit: 'MINUTES') {
                     input message: "Deploy the taiwan-bus-app backend from commit ${env.RELEASE_COMMIT} to ${env.DEPLOY_HOST} " +
                             "(now ${env.DEPLOYED_REVISION}; ${env.DEPLOY_DIFFERENCE})? The deploy script stops the backend for " +
-                            'about a minute, applies new migrations and rolls back by itself on a failed check.'
+                            'about a minute, applies new migrations and rolls back by itself on a failed check.' +
+                            (env.KNOWN_TRAVEL_TIME_FAILURE ? " Travel-time health may stay at the diagnosed sync failure that " +
+                                    "finished at ${env.KNOWN_TRAVEL_TIME_FAILURE}, unchanged; any other change still rolls back." : '')
                 }
             }
         }
@@ -113,6 +126,7 @@ echo "Commit $RELEASE_COMMIT; deployed revision: $deployed; $difference"
 set -euo pipefail
 export PATH="$WORKSPACE/venv/bin:$PATH"
 export TAIWAN_BUS_DEPLOY_HOST="$DEPLOY_HOST" TAIWAN_BUS_PROXY_HOST="$PROXY_HOST"
+export TAIWAN_BUS_EXISTING_TRAVEL_TIME_FAILURE_AT="${KNOWN_TRAVEL_TIME_FAILURE:-}"
 test -z "$(git -C source status --porcelain)"
 source/deploy/home-osm/deploy.sh < /dev/null
 deployed=$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=12 "$DEPLOY_HOST" \\
