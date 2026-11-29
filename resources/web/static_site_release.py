@@ -27,6 +27,7 @@ SITES = {
         'live': '/var/www/html/share-notes', 'store': '/var/www/html/share-notes-releases', 'owner': 'ubuntu:ubuntu',
         'required': ('index.html', 'main.dart.js', 'flutter_bootstrap.js', 'version.json', 'help.html',
                      'privacy.html', 'terms.html'),
+        'pinServiceWorkerVersion': True,
     },
     'readerplay': {
         'live': '/var/www/html/readerplay', 'store': '/var/www/html/readerplay-releases', 'owner': 'root:root',
@@ -34,6 +35,11 @@ SITES = {
     },
 }
 RELEASE_ID = re.compile(r'[0-9a-f]{12}-[0-9a-f]{12}')
+# Flutter writes a new random serviceWorkerVersion into flutter_bootstrap.js on every web build, so two builds of one
+# commit never had the same release ID and stage-only always refused the release verify-only had named (share-notes,
+# 2026-11-29). The value only versions Flutter's service worker; a number derived from the rest of the build is the
+# same for every build of a commit and still changes whenever the app does.
+SERVICE_WORKER_VERSION = re.compile(rb'(serviceWorkerVersion: )"[0-9]+"')
 # Staged releases kept besides the one that is live and the one just staged or activated.
 KEEP_RELEASES = 5
 MAX_ARCHIVE_BYTES = 300 * 1024 * 1024
@@ -89,10 +95,27 @@ def site_settings(site):
     return SITES[site]
 
 
+def pin_service_worker_version(tree):
+    """Replace the build's random serviceWorkerVersion with one derived from the other files; returns it, or None
+    when flutter_bootstrap.js has none (Flutter plans to remove its service worker)."""
+    bootstrap = Path(tree) / 'flutter_bootstrap.js'
+    data = bootstrap.read_bytes()
+    found = len(SERVICE_WORKER_VERSION.findall(data))
+    require(found <= 1, f'Expected at most one serviceWorkerVersion in flutter_bootstrap.js, found {found}')
+    if not found:
+        return None
+    others = {path: digest for path, digest in tree_manifest(tree).items() if path != 'flutter_bootstrap.js'}
+    version = str(int(hashlib.sha256(manifest_text(others).encode()).hexdigest()[:8], 16))
+    bootstrap.write_bytes(SERVICE_WORKER_VERSION.sub(rb'\g<1>"' + version.encode() + rb'"', data))
+    return version
+
+
 def package(site, tree, commit, output):
     tree, output = Path(tree).resolve(), Path(output).resolve()
     for name in site_settings(site)['required']:
         require((tree / name).is_file(), f'The release has no {name}')
+    if site_settings(site).get('pinServiceWorkerVersion'):
+        pin_service_worker_version(tree)
     entries = tree_manifest(tree)
     output.mkdir(parents=True, exist_ok=True)
     archive = output / 'site-release.tar.gz'

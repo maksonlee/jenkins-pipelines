@@ -65,7 +65,10 @@ Jobs that do not follow the layout yet:
   - share-notes (`flutterWeb: true`, branch `master`): `resources/web/flutter-web-build.sh` runs the Flutter tests
     and builds the web app in the Flutter image, with the Flutter version from `.fvmrc` and the build identity from
     the repository's `tool/build_flutter.py`. The browser tests in `tool/device/` are not run. The Android app
-    keeps `flutter/share-notes/{ci,release}`.
+    keeps `flutter/share-notes/{ci,release}`. Flutter writes a random `serviceWorkerVersion` into
+    `flutter_bootstrap.js` on every build; `package` replaces it with a number derived from the other files, so every
+    build of a commit has the same release ID and `stage-only` and `activate-production` accept the one `verify-only`
+    named.
   - readerplay (`directory: 'public'`): no build; it packages `public/` (the tests run in `web/readerplay/ci`).
     Staged releases are kept in `/var/www/html/readerplay-releases`, and the deployed files become `root:root`.
   A new static site needs an entry in `SITES` of the origin helper and a Jenkinsfile.

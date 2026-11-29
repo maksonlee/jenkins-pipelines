@@ -25,12 +25,16 @@ class ReleaseOpsTest(unittest.TestCase):
         (self.live / 'removed-in-new.js').write_text('old only\n')
         self.origin = ops.Origin('share-notes', self.live, self.base / 'releases', self.base / 'lock', privileged=False)
 
-    def site(self, tree, version, marker):
+    def site(self, tree, version, marker, worker_version='2429919810'):
         (tree / 'assets').mkdir(parents=True)
         for name in ops.SITES['share-notes']['required']:
             (tree / name).write_text(f'{name} {marker}\n')
         (tree / 'version.json').write_text(json.dumps({'version': version, 'build_number': '7'}))
         (tree / 'assets/font.otf').write_text(f'font {marker}\n')
+        # As Flutter writes it: a random serviceWorkerVersion on every build.
+        (tree / 'flutter_bootstrap.js').write_text(
+            f'/* {marker} */\n_flutter.loader.load({{\n  serviceWorkerSettings: {{\n'
+            f'    serviceWorkerVersion: "{worker_version}" /* deprecated */\n  }}\n}});\n')
         return tree
 
     def packaged(self, name='new', version='1.1.0'):
@@ -52,6 +56,32 @@ class ReleaseOpsTest(unittest.TestCase):
         (tree / 'main.dart.js').unlink()
         with self.assertRaisesRegex(ops.ReleaseError, 'no main.dart.js'):
             ops.package('share-notes', tree, COMMIT, self.base / 'out-short')
+
+    def test_two_flutter_builds_of_one_commit_get_one_release_id(self):
+        first = ops.package('share-notes', self.site(self.base / 'build-1', '1.1.0', 'same', '2429919810'), COMMIT,
+                            self.base / 'out-build-1')
+        second = ops.package('share-notes', self.site(self.base / 'build-2', '1.1.0', 'same', '87613'), COMMIT,
+                             self.base / 'out-build-2')
+        self.assertEqual(first['releaseId'], second['releaseId'])
+        pinned = (self.base / 'build-1/flutter_bootstrap.js').read_text()
+        self.assertEqual(pinned, (self.base / 'build-2/flutter_bootstrap.js').read_text())
+        self.assertNotIn('2429919810', pinned)
+        self.assertRegex(pinned, r'serviceWorkerVersion: "[0-9]{1,10}" /\* deprecated \*/')
+        # the packaged archive carries the pinned file
+        with tarfile.open(self.base / 'out-build-1/site-release.tar.gz') as tar:
+            self.assertEqual(tar.extractfile('./flutter_bootstrap.js').read().decode(), pinned)
+
+    def test_the_pinned_service_worker_version_follows_the_app(self):
+        same = ops.pin_service_worker_version(self.site(self.base / 'app-1', '1.1.0', 'one'))
+        other = ops.pin_service_worker_version(self.site(self.base / 'app-2', '1.1.0', 'two'))
+        self.assertNotEqual(same, other)
+        tree = self.site(self.base / 'no-worker', '1.1.0', 'x')
+        (tree / 'flutter_bootstrap.js').write_text('_flutter.loader.load();\n')
+        self.assertIsNone(ops.pin_service_worker_version(tree))
+        self.assertEqual((tree / 'flutter_bootstrap.js').read_text(), '_flutter.loader.load();\n')
+        (tree / 'flutter_bootstrap.js').write_text('serviceWorkerVersion: "1" serviceWorkerVersion: "2"\n')
+        with self.assertRaisesRegex(ops.ReleaseError, 'at most one serviceWorkerVersion'):
+            ops.pin_service_worker_version(tree)
 
     def test_a_site_without_a_version_file_is_named_by_its_content(self):
         tree = self.base / 'reader'
