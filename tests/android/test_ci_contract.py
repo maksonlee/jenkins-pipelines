@@ -13,9 +13,10 @@ ROOT = Path(__file__).resolve().parents[2]
 BASH = os.environ.get("BASH", "bash")
 STEP = (ROOT / "vars/androidCi.groovy").read_text(encoding="utf-8")
 SCRIPTS = ROOT / "resources/android/ci"
-COLLECT, BUILD, DEVICE, CHECKOUT, UNCHANGED = (
+COLLECT, BUILD, DEVICE, CHECKOUT, UNCHANGED, PYTHON = (
     (SCRIPTS / name).read_text(encoding="utf-8")
-    for name in ("collect-evidence.sh", "gradle.sh", "device.sh", "checkout-verify.sh", "verify-unchanged.sh")
+    for name in ("collect-evidence.sh", "gradle.sh", "device.sh", "checkout-verify.sh", "verify-unchanged.sh",
+                 "python-tests.sh")
 )
 
 LEARN_CHESS = {
@@ -80,7 +81,7 @@ class AndroidCiContractTest(unittest.TestCase):
         self.assertEqual(check.returncode, 0, check.stderr.decode())
 
     def test_bash_syntax(self):
-        for script in (COLLECT, BUILD, DEVICE, CHECKOUT, UNCHANGED):
+        for script in (COLLECT, BUILD, DEVICE, CHECKOUT, UNCHANGED, PYTHON):
             result = subprocess.run([BASH, "-n"], input=script.encode(), capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr.decode())
 
@@ -109,6 +110,120 @@ class AndroidCiContractTest(unittest.TestCase):
         self.assertIn("if (config.kotlinInProcess) {\n        gradleArgs << '-Pkotlin.compiler.execution.strategy=in-process'", STEP)
         jobs = {p.parent.parent.name: p.read_text(encoding="utf-8") for p in ROOT.glob("Jenkinsfile/android/*/ci/Jenkinsfile")}
         self.assertEqual(sorted(name for name, text in jobs.items() if "kotlinInProcess: true" in text), ["cloud-cost-widgets"])
+
+    def test_python_suites_are_opt_in_validated_and_do_not_stop_the_gradle_tasks(self):
+        self.assertIn("pythonSuites        : (cfg.pythonSuites ?: [:]) as Map,", STEP)
+        stage = STEP[STEP.index("stage('Run Python tests')"):STEP.index("stage('Build and check debug')")]
+        self.assertIn("config.pythonSuites && env.NATIVE_ANDROID_SKIPPED != 'true'", stage)
+        self.assertIn("catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false)", stage)
+        self.assertIn('"NATIVE_ANDROID_PYTHON_IMAGE=${buildImages.python()}"', STEP)
+        for check in (r"/^[A-Za-z0-9_][A-Za-z0-9_.\/-]*\.txt$/", r"/^[A-Za-z0-9_][A-Za-z0-9_-]*$/", r"/^[A-Za-z0-9_.*\/-]+$/"):
+            self.assertIn(check, STEP)
+        jobs = {p.parent.parent.name: p.read_text(encoding="utf-8") for p in ROOT.glob("Jenkinsfile/android/*/ci/Jenkinsfile")}
+        self.assertEqual(sorted(name for name, text in jobs.items() if "pythonSuites" in text), ["taiwandrive"])
+
+    def fake_python_container(self, failing=""):
+        """A docker that runs the in-container script here, with the tools it calls replaced by recorders."""
+        tools = self.workspace / "tools"
+        tools.mkdir()
+        calls = self.workspace / "calls"
+        container_tmp = self.workspace / "container-tmp"
+        container_tmp.mkdir()
+
+        def tool(name, body):
+            path = tools / name
+            path.write_text("#!/bin/bash\n" + body)
+            path.chmod(0o755)
+
+        tool("docker", f"""printf 'docker %s\\n' "$*" >> "{calls}"
+[[ $1 == run ]] || exit 0
+shift
+while (( $# )); do
+    case $1 in
+        -e) if [[ $2 == *=* ]]; then export "$2"; fi; shift 2 ;;
+        -v|-w) shift 2 ;;
+        bash) break ;;
+        *) shift ;;
+    esac
+done
+# The paths that exist only in the container are moved into the test's own directory.
+exec bash -c "$(sed -e 's#/evidence/#{self.evidence}/python/#g' -e 's#/tmp/venv#{container_tmp}/venv#g')"
+""")
+        tool("getent", f"""[[ $1 == passwd && -e "{container_tmp}/user" ]] && echo 'ci:x:1000:1000::/home/ci:/bin/bash' && exit 0
+exit 2
+""")
+        tool("groupadd", f"""printf 'groupadd %s\\n' "$*" >> "{calls}"\n""")
+        tool("useradd", f"""printf 'useradd %s\\n' "$*" >> "{calls}"; touch "{container_tmp}/user"\n""")
+        tool("runuser", f"""printf 'runuser %s\\n' "$*" >> "{calls}"; shift 3; exec "$@"\n""")
+        venv_python = f"""#!/bin/bash
+printf 'venv-python %s\\n' "$*" >> "{calls}"
+[[ $1 == --version ]] && echo 'Python 3.13.18' && exit 0
+[[ $2 == unittest ]] || exit 0
+echo "Ran 3 tests of $*"
+[[ -n "{failing}" && " $* " == *" {failing} "* ]] && exit 1
+exit 0
+"""
+        tool("python", f"""printf 'python %s\\n' "$*" >> "{calls}"
+mkdir -p "$3/bin"
+cat > "$3/bin/python" <<'VENV'
+{venv_python}VENV
+chmod +x "$3/bin/python"
+""")
+        return tools, calls
+
+    def run_python_suites(self, failing=""):
+        tools, calls = self.fake_python_container(failing)
+        # A file the pattern would match, were a shell ever to expand it.
+        (self.workspace / "test_expanded.py").touch()
+        (self.source / "test_expanded.py").touch()
+        env = {name: value for name, value in os.environ.items() if not name.startswith("NATIVE_ANDROID_")}
+        env.update(PATH=f"{tools}{os.pathsep}{env['PATH']}",
+                   NATIVE_ANDROID_PYTHON_IMAGE="python@sha256:fixture",
+                   NATIVE_ANDROID_PYTHON_REQUIREMENTS="pipeline/requirements.txt\nserver/requirements.txt",
+                   NATIVE_ANDROID_PYTHON_SUITES="pipeline\tdiscover -s pipeline -p test_*.py\n"
+                                                "scripts\tscripts.test_one scripts.test_two")
+        result = subprocess.run([BASH], cwd=self.workspace, input=PYTHON.encode(), capture_output=True, env=env)
+        return result, calls.read_text().splitlines()
+
+    def test_python_suites_run_in_the_pinned_image_on_a_read_only_checkout_as_a_named_user(self):
+        result, calls = self.run_python_suites()
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertEqual(calls[0], "docker pull python@sha256:fixture")
+        run = calls[1]
+        self.assertIn(f"-v {self.workspace}/source:/workspace:ro", run)
+        self.assertIn(f"-v {self.workspace}/evidence/python:/evidence", run)
+        self.assertEqual(run.count(" -v "), 2)
+        self.assertIn("--memory=4g", run)
+        self.assertIn(" python@sha256:fixture bash -s", run)
+        for forbidden in ("--privileged", "docker.sock", "--network host", "android-cache", ".gradle"):
+            self.assertNotIn(forbidden, run)
+        self.assertEqual(calls[2:5], [f"groupadd -g {os.getgid()} ci", f"useradd -m -u {os.getuid()} -g {os.getgid()} -s /bin/bash ci",
+                                      "runuser -u ci -- bash -s"])
+        self.assertEqual([c for c in calls if c.startswith("venv-python")], [
+            "venv-python -m pip install --disable-pip-version-check --quiet -r pipeline/requirements.txt -r server/requirements.txt",
+            "venv-python -m pip check",
+            "venv-python --version",
+            "venv-python -m unittest discover -s pipeline -p test_*.py",
+            "venv-python -m unittest scripts.test_one scripts.test_two",
+        ])
+        self.assertIn("discover -s pipeline", (self.evidence / "python/pipeline.log").read_text())
+        self.assertIn("scripts.test_one", (self.evidence / "python/scripts.log").read_text())
+
+    def test_every_python_suite_runs_and_one_failure_fails_the_script(self):
+        result, calls = self.run_python_suites(failing="pipeline")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Python suite pipeline failed", result.stderr.decode())
+        self.assertIn("venv-python -m unittest scripts.test_one scripts.test_two", calls)
+        self.assertTrue((self.evidence / "python/scripts.log").is_file())
+
+    def test_python_suites_need_an_image_suites_and_a_checkout(self):
+        for missing in ("NATIVE_ANDROID_PYTHON_IMAGE", "NATIVE_ANDROID_PYTHON_SUITES"):
+            env = {name: value for name, value in os.environ.items() if not name.startswith("NATIVE_ANDROID_")}
+            env.update(NATIVE_ANDROID_PYTHON_IMAGE="python@sha256:fixture", NATIVE_ANDROID_PYTHON_SUITES="a\tb")
+            del env[missing]
+            result = subprocess.run([BASH], cwd=self.workspace, input=PYTHON.encode(), capture_output=True, env=env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(missing, result.stderr.decode())
 
     def test_learn_chess_keeps_existing_archive_paths(self):
         expected = [

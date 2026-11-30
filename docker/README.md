@@ -16,7 +16,7 @@ Never point a job at a mutable tag.
 | `gstStreamWall()` | `gst-stream-wall-android-build-env:1.98.0-3` | `gst-stream-wall-android-build-env/` | `android()` digest + Rust 1.98.0 with the Android target, native build tools, bundletool by checksum | `android/gst-stream-wall/{ci,release}` |
 | `unityAndroid()` | `unity-android-build-env:6000.6.7f1-android-1` | `unity-android-build-env/` | GameCI editor by digest | `unity/math-runner-*` (the digest is also bound into the Unity worker seal) |
 | `playwright()` | `mcr.microsoft.com/playwright:v1.65.1-noble` by digest | Microsoft | — | `web/readerplay/ci` |
-| `python()` | `python:3.13-bookworm` by digest | Docker Hub | — | Flutter backend tests and Play metadata validators |
+| `python()` | `python:3.13-bookworm` by digest | Docker Hub | — | Flutter backend tests and Play metadata validators; `androidCi` Python suites (taiwandrive) |
 | `postgis()` | `postgis/postgis:18-3.6` by digest | Docker Hub | — | Flutter backend tests with `postgresDatabase` |
 
 **Images that do not come from `buildImages`:**

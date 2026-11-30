@@ -10,6 +10,8 @@
 // head commit message contains [skip ci] or [ci skip] is recorded as NOT_BUILT, as GitHub Actions would skip it.
 // With kotlinInProcess, Kotlin compiles inside the Gradle process instead of a separate Kotlin daemon, so a project
 // whose Gradle heap is large still fits the shared container memory limit.
+// With pythonSuites, the project's Python unittest suites run first, in the pinned Python image; a failing suite
+// fails the build and the Gradle tasks still run.
 
 def call(Map cfg) {
     def config = androidCiConfig(cfg)
@@ -66,6 +68,18 @@ def call(Map cfg) {
                         }
                         currentBuild.description = "${config.repo} ${config.branch} ${env.NATIVE_ANDROID_SOURCE_COMMIT.take(12)}" +
                             (env.NATIVE_ANDROID_SKIPPED == 'true' ? ' skipped by [skip ci]' : '')
+                    }
+                }
+            }
+
+            stage('Run Python tests') {
+                when { expression { config.pythonSuites && env.NATIVE_ANDROID_SKIPPED != 'true' } }
+                steps {
+                    script {
+                        // A failing suite fails the build, and the Gradle tasks still run and leave their evidence.
+                        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
+                            androidCiPythonTests(config)
+                        }
                     }
                 }
             }
@@ -184,6 +198,8 @@ def androidCiConfig(Map cfg) {
         androidTestModules  : (cfg.androidTestModules ?: []) as List,
         lintModules         : (cfg.lintModules ?: []) as List,
         unitTestTasks       : (cfg.unitTestTasks ?: [:]) as Map,
+        pythonRequirements  : (cfg.pythonRequirements ?: []) as List,
+        pythonSuites        : (cfg.pythonSuites ?: [:]) as Map,
         flatAppEvidence     : cfg.flatAppEvidence == true,
         trace               : cfg.trace == true,
         honorSkipCi         : cfg.honorSkipCi == true,
@@ -224,7 +240,40 @@ def androidCiConfig(Map cfg) {
     if (config.deviceRunner && !config.trace) {
         error 'androidCi: deviceRunner requires trace: true'
     }
+    config.pythonRequirements.each { file ->
+        if (!(file.toString() ==~ /^[A-Za-z0-9_][A-Za-z0-9_.\/-]*\.txt$/) || file.toString().contains('..')) {
+            error "androidCi: invalid Python requirements file '${file}'"
+        }
+    }
+    if (config.pythonRequirements && !config.pythonSuites) {
+        error 'androidCi: pythonRequirements needs pythonSuites'
+    }
+    config.pythonSuites.each { name, arguments ->
+        if (!(name.toString() ==~ /^[A-Za-z0-9_][A-Za-z0-9_-]*$/)) {
+            error "androidCi: invalid Python suite name '${name}'"
+        }
+        if (!(arguments instanceof List) || arguments.isEmpty()) {
+            error "androidCi: Python suite '${name}' needs a list of unittest arguments"
+        }
+        arguments.each { argument ->
+            // Module names, paths, test_*.py patterns and unittest short options. The script passes each one as a
+            // single word and never lets a shell expand it.
+            if (!(argument.toString() ==~ /^[A-Za-z0-9_.*\/-]+$/) || argument.toString().contains('..')) {
+                error "androidCi: invalid unittest argument '${argument}' in Python suite '${name}'"
+            }
+        }
+    }
     return config
+}
+
+def androidCiPythonTests(Map config) {
+    withEnv([
+        "NATIVE_ANDROID_PYTHON_IMAGE=${buildImages.python()}",
+        'NATIVE_ANDROID_PYTHON_REQUIREMENTS=' + config.pythonRequirements.join('\n'),
+        'NATIVE_ANDROID_PYTHON_SUITES=' + config.pythonSuites.collect { name, arguments -> "${name}\t${arguments.join(' ')}" }.join('\n')
+    ]) {
+        sh libraryResource('android/ci/python-tests.sh')
+    }
 }
 
 def androidCiBuild(Map config) {

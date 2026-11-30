@@ -43,6 +43,28 @@ only that task, for example `nativeAndroidCi`; learn-chess and cloud-cost-widget
 inside the downloaded evidence. `source-commit.txt` and `build.txt` record the commit, image and Gradle exit. A
 build fails when Gradle succeeds without every configured output. A failed build still archives what it produced.
 
+**Python suites.** A project with Python beside its app (taiwandrive: the data pipeline, the upload server with
+its deploy files, and the device scripts) lists them:
+
+```groovy
+    pythonRequirements: ['pipeline/requirements.txt', 'server/requirements.txt'],
+    pythonSuites: [
+        'pipeline': ['discover', '-s', 'pipeline', '-p', 'test_*.py'],                 // python -m unittest <arguments>
+        'scripts': ['scripts.test_runtime_fixture', 'scripts.test_verify_indoor_devices']
+    ]
+```
+
+- The stage runs before the Gradle tasks, in `buildImages.python()`. The checkout is mounted read-only, the
+  requirements go into a virtual environment inside the container, and each suite runs from the repository root
+  as `python -m unittest <arguments>`.
+- The suites run as a named unprivileged user with the worker's user and group IDs: some tests ask for their
+  user's name, and some of the tools they test refuse to run as root.
+- Every suite runs. `evidence/python/<name>.log` keeps each one's output; the console shows its last lines, or the
+  last 80 of a failing one.
+- A failing suite fails the build. The Gradle tasks still run and leave their evidence.
+- The container gets no Gradle or SDK cache, no signing material and no Docker socket. It has network access,
+  which `pip` needs.
+
 **`[skip ci]`.** With `honorSkipCi: true`, a GitHub push whose head commit message contains `[skip ci]` or
 `[ci skip]` ends as `NOT_BUILT`, as the GitHub Actions trigger used to skip it. Manual builds always run.
 
@@ -135,7 +157,7 @@ listing keep it. Images of a type are replaced as a set on every release.
 | `android/bluetoothfinder/{ci,release}` | branch `2.x`; same as beepbeep |
 | `android/float-level/{ci,release}` | package `com.maksonlee.floatinglevel`; same as beepbeep |
 | `android/headshot-maker-android/{ci,release}` | package `com.maksonlee.headshotmaker`; same as beepbeep |
-| `android/taiwandrive/{ci,release}` | engine and pack JVM tests; alpha/internal; no bundled offline pack; signer checked against Vault |
+| `android/taiwandrive/{ci,release}` | engine and pack JVM tests; CI also runs the pipeline, server and script Python suites; alpha/internal; no bundled offline pack; signer checked against Vault |
 | `android/gst-stream-wall/ci` | own Jenkinsfile: unit tests, debug lint and the shell debug APK in the gst image; one Gradle worker |
 | `android/termstay/ci` | own Jenkinsfile and image (Ubuntu 26.04 with the packages its DEVELOPMENT.md lists): the repository's setup script and `tool/build-android.ps1 -Abi x86_64`, with its own toolchains cached on the agent |
 | `android/veil-android/ci` | own Jenkinsfile and image (Android image plus Rust 1.98.0 with four Android targets): the documented full gate with one worker, strict dependency verification and in-process Kotlin |
