@@ -144,8 +144,10 @@ release formats and origin helpers.
 - Job definition: Pipeline from SCM, `git@github.com:maksonlee/jenkins-pipelines.git` with `vault-github-ssh`,
   branch `*/main`, lightweight checkout. Product checkouts also use `vault-github-ssh`.
 - Push trigger: the GitHub plugin (`githubPush()`). Point the repository webhook at
-  `https://jenkins.maksonlee.com/github-webhook/` for push events. A job is matched once one of its builds has
-  checked out that repository.
+  `https://jenkins.maksonlee.com/github-webhook/` for push events, content type `application/json`, and set its
+  secret to the shared webhook secret. Since 2026-12-01 Jenkins checks the `X-Hub-Signature-256` signature against
+  the Secret text credential `github-webhook-secret` and answers 400 to an unsigned or wrongly signed delivery. A
+  job is matched once one of its builds has checked out that repository.
 - Options set by the library steps:
   - every job: `timestamps`, `disableConcurrentBuilds`, `skipDefaultCheckout`;
   - ci: one timeout per build, and keeps 30 builds with artifacts for 10;
