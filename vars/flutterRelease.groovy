@@ -1,6 +1,6 @@
 // Manual Google Play release for one Flutter app, called from a project's thin Jenkinsfile:
 //
-//     flutterRelease(repo: 'taiwan-bus-app', backendTests: [coverageFloor: 35, postgresDatabase: 'taiwan_bus_test'])
+//     flutterRelease(repo: 'taiwan-bus-app', backendTests: [coverageFloor: 70, postgresDatabase: 'taiwan_bus_test'])
 //
 // GIT_REF must be the release branch or a full commit SHA already contained in it. The job loads the release notes
 // for the selected track, runs the same quality gates as flutterCi, builds and signs the release AAB, runs the

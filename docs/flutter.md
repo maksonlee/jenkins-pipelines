@@ -14,7 +14,7 @@ flutterCi(repo: 'share-notes', branch: 'master')        // branch defaults to ma
 flutterRelease(
     repo: 'taiwan-bus-app',
     // Repository-root Python tests with a disposable PostGIS database; omit for apps without a backend.
-    backendTests: [coverageFloor: 35, postgresDatabase: 'taiwan_bus_test']
+    backendTests: [coverageFloor: 70, postgresDatabase: 'taiwan_bus_test']
 )
 ```
 
@@ -113,7 +113,7 @@ A graphics directory replaces that image type with its PNG/JPEG files.
 
 | Job | Settings |
 | --- | --- |
-| `flutter/taiwan-bus-app/{ci,release}` | `mobile/` layout; backend tests with PostGIS, coverage floor 35; all repository hooks |
+| `flutter/taiwan-bus-app/{ci,release}` | `mobile/` layout; backend tests with PostGIS, coverage floor 70; all repository hooks |
 | `flutter/share-notes/{ci,release}` | branch `master` |
 | `flutter/classic-calculator/{ci,release}` | 100% line and branch coverage, two connected devices, one excluded model |
 | `flutter/kids-calculator/{ci,release}` | none |

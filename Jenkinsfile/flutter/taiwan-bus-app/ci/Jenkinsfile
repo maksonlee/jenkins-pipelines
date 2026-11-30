@@ -4,5 +4,5 @@
 flutterCi(
     repo: 'taiwan-bus-app',
     // Repository-root FastAPI tests, with a disposable PostGIS database and the backend coverage floor.
-    backendTests: [coverageFloor: 35, postgresDatabase: 'taiwan_bus_test']
+    backendTests: [coverageFloor: 70, postgresDatabase: 'taiwan_bus_test']
 )
