@@ -1,6 +1,7 @@
 @Library('jenkins-shared-lib') _
 
-// Google Play closed-testing release for maksonlee/learn-go-board-game (com.maksonlee.learngoboardgame).
+// Google Play release for maksonlee/learn-go-board-game (com.maksonlee.learngoboardgame): closed testing
+// (alpha) or production.
 // The job uploads the bundle and the release notes only. The store listing under docs/play is not published here.
 androidRelease(
     repo: 'learn-go-board-game',
@@ -10,8 +11,9 @@ androidRelease(
         ':core:go:test', ':core:lesson:test', ':tools:content-validator:run',
         ':app:testDebugUnitTest', ':app:lintDebug', ':app:lintRelease'
     ],
-    // alpha is the app's only track in use (closed testing).
-    tracks: ['alpha'],
+    // alpha (closed testing) stays the default. production was added on 2026-12-01 for the first public
+    // release. No staged rollout is offered here: upload it as draft and roll it out in the Play Console.
+    tracks: ['alpha', 'production'],
     releaseStatuses: ['completed', 'draft'],
     approvalNote: 'Check the Play Console first: an upload replaces a release that is still in review, ' +
         'and this job cannot detect or refuse that.'
