@@ -17,14 +17,16 @@ APP_URL = f"https://androidpublisher.googleapis.com/androidpublisher/v3/applicat
 EDIT_ID = "PRIVATE_EDIT"
 EDIT_URL = f"{APP_URL}/edits/{EDIT_ID}"
 COMMIT_URL = f"{EDIT_URL}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW"
+# Wear OS 1.0.12 replaces 200012 on Wear OS Production; phone Production stays at 100013.
 PHONE = 100013
-WEAR = 200012
+WEAR = 200013
+WEAR_PREVIOUS = 200012
 ALPHA = 100009
 PHONE_BETA = 100005
 WEAR_BETA = 200005
 PHONE_DIGEST = "0b5789a3b1757043ca61825f4a4d0ed2e6c62c99fdc606ad7d13361d133a0aab"
-WEAR_DIGEST = "e26d84c29443f01596acf2a63867311e6e259f245db15739a52e0f2cfde58cd3"
-NOW = datetime(2026, 11, 26, 3, 0, tzinfo=timezone.utc)
+WEAR_DIGEST = promote.BUNDLE_SHA256[WEAR]
+NOW = datetime(2026, 12, 2, 3, 0, tzinfo=timezone.utc)
 PUBLISHED = "RELEASE_LIFECYCLE_STATE_PUBLISHED"
 NOT_SENT = "RELEASE_LIFECYCLE_STATE_NOT_SENT_FOR_REVIEW"
 IN_REVIEW = "RELEASE_LIFECYCLE_STATE_IN_REVIEW"
@@ -52,7 +54,10 @@ def bundle(code, digest="c" * 64):
 
 
 def catalog():
-    return [bundle(PHONE_BETA), bundle(ALPHA), bundle(PHONE, PHONE_DIGEST), bundle(WEAR_BETA), bundle(WEAR, WEAR_DIGEST)]
+    return [
+        bundle(PHONE_BETA), bundle(ALPHA), bundle(PHONE, PHONE_DIGEST), bundle(WEAR_BETA), bundle(WEAR_PREVIOUS),
+        bundle(WEAR, WEAR_DIGEST),
+    ]
 
 
 def track(name, code, **details):
@@ -62,7 +67,8 @@ def track(name, code, **details):
 def inventory():
     return [
         track("alpha", ALPHA), track("internal", PHONE), track("wear:internal", WEAR),
-        track("beta", PHONE_BETA), track("wear:beta", WEAR_BETA), {"track": "production"},
+        track("beta", PHONE_BETA), track("wear:beta", WEAR_BETA), track("production", PHONE),
+        track("wear:production", WEAR_PREVIOUS),
     ]
 
 
@@ -101,7 +107,7 @@ def inspected(bundles=None, tracks=None):
 
 
 def precommit():
-    return [*inspected(), staged("production", PHONE), staged("wear:production", WEAR)]
+    return [*inspected(), staged("wear:production", WEAR)]
 
 
 class PlayPromoteTest(unittest.TestCase):
@@ -135,16 +141,21 @@ class PlayPromoteTest(unittest.TestCase):
     def mutations(self):
         return [operation for operation in self.operations() if operation[0] != "GET"]
 
-    def test_the_promotion_targets_both_production_tracks_with_the_internal_bundles(self):
-        self.assertEqual(promote.TRACKS, {"production": PHONE, "wear:production": WEAR})
-        self.assertEqual(promote.BUNDLE_SHA256, {PHONE: PHONE_DIGEST, WEAR: WEAR_DIGEST})
+    def test_the_promotion_targets_only_wear_os_production_with_the_internal_bundle(self):
+        self.assertEqual(promote.TRACKS, {"wear:production": WEAR})
+        self.assertRegex(WEAR_DIGEST, r"^[0-9a-f]{64}$")
+        self.assertEqual(promote.PREDECESSORS, {"wear:production": WEAR_PREVIOUS})
         self.assertEqual(promote.EXPECTED_ACTIVE, {
             "alpha": ALPHA, "internal": PHONE, "wear:internal": WEAR, "beta": PHONE_BETA, "wear:beta": WEAR_BETA,
+            "production": PHONE, "wear:production": WEAR_PREVIOUS,
         })
         for target, source in promote.SOURCE_TRACKS.items():
             self.assertEqual(promote.EXPECTED_ACTIVE[source], promote.TRACKS[target])
         self.assertTrue(set(alpha_status.TRACK_NAMES) <= set(promote.EXPECTED_ACTIVE))
-        self.assertFalse(set(promote.TRACKS) & set(promote.EXPECTED_ACTIVE))
+        # Each target holds exactly its predecessor before the promotion.
+        for target in promote.TRACKS:
+            self.assertEqual(promote.EXPECTED_ACTIVE[target], promote.PREDECESSORS[target])
+        self.assertFalse(hasattr(promote, "PHONE_NOTES"))
 
     def test_release_notes_fit_play_limits(self):
         for name, notes in promote.RELEASE_NOTES.items():
@@ -157,10 +168,11 @@ class PlayPromoteTest(unittest.TestCase):
     def test_approval_names_every_version_digest_build_and_track(self):
         text = promote.approval_text()
         for fact in (
-            PACKAGE, "phone 1.0.12 (100013) to Production,", "Wear OS 1.0.11 (200012) to Production (Wear OS)",
-            PHONE_DIGEST, WEAR_DIGEST, "#14", "#15", "#16", "#17", promote.SOURCE_SHA,
+            PACKAGE, "Wear OS 1.0.12 (200013) to Production (Wear OS), replacing 200012,", WEAR_DIGEST,
+            "#20", "#21", promote.SOURCE_SHA, "Phone Production and every testing track stay unchanged",
         ):
             self.assertIn(fact, text)
+        self.assertNotIn("phone 1.0.12", text)
 
     def test_check_proves_the_edit_and_deletes_it(self):
         report = self.run_with("check", *inspected(), response(status=204))
@@ -174,31 +186,27 @@ class PlayPromoteTest(unittest.TestCase):
             ("DELETE", EDIT_URL),
         ])
 
-    def test_submit_stages_both_tracks_and_commits_them_for_review(self):
+    def test_submit_stages_wear_os_production_and_commits_it_for_review(self):
         report = self.run_with(
-            "submit", *precommit(), response({"id": EDIT_ID}),
-            live("production", PHONE, IN_REVIEW), live("wear:production", WEAR, IN_REVIEW),
+            "submit", *precommit(), response({"id": EDIT_ID}), live("wear:production", WEAR, IN_REVIEW),
         )
         self.assertEqual(report["result"], "committed")
         self.assertEqual(report["review_observation"]["result"], "observed_submitted")
         self.assertEqual(report["cleanup"]["result"], "not_attempted")
         self.assertEqual(self.operations(), [
             ("POST", f"{APP_URL}/edits"), ("GET", f"{EDIT_URL}/bundles"), ("GET", f"{EDIT_URL}/tracks"),
-            ("PUT", f"{EDIT_URL}/tracks/production"), ("PUT", f"{EDIT_URL}/tracks/wear:production"),
-            ("POST", COMMIT_URL),
-            ("GET", f"{APP_URL}/tracks/production/releases"), ("GET", f"{APP_URL}/tracks/wear:production/releases"),
+            ("PUT", f"{EDIT_URL}/tracks/wear:production"), ("POST", COMMIT_URL),
+            ("GET", f"{APP_URL}/tracks/wear:production/releases"),
         ])
         requests = [call.args[0] for call in self.opener.open.call_args_list]
-        self.assertIsNone(requests[5].data)
-        self.assertEqual(json.loads(requests[3].data), {"track": "production", "releases": [{
-            "status": "completed", "versionCodes": ["100013"], "releaseNotes": promote.PHONE_NOTES,
+        self.assertIsNone(requests[4].data)
+        # The release lists only 200013, so 200012 leaves Wear OS Production.
+        self.assertEqual(json.loads(requests[3].data), {"track": "wear:production", "releases": [{
+            "status": "completed", "versionCodes": ["200013"], "releaseNotes": promote.WEAR_NOTES,
         }]})
-        self.assertEqual(json.loads(requests[4].data), {"track": "wear:production", "releases": [{
-            "status": "completed", "versionCodes": ["200012"], "releaseNotes": promote.WEAR_NOTES,
-        }]})
-        # Nothing is uploaded and no testing track is written.
+        # Nothing is uploaded, and neither phone Production nor any testing track is written.
         self.assertFalse(any("/upload/" in url for _, url in self.operations()))
-        for name in ("internal", "wear:internal", "alpha", "beta", "wear:beta"):
+        for name in ("production", "internal", "wear:internal", "alpha", "beta", "wear:beta"):
             self.assertNotIn(("PUT", f"{EDIT_URL}/tracks/{name}"), self.operations())
 
     def test_a_quota_limited_status_read_falls_back_to_the_exact_edit_inventory(self):
@@ -212,7 +220,7 @@ class PlayPromoteTest(unittest.TestCase):
     def test_an_unexpected_status_read_stops_before_oauth(self):
         cases = [
             (status_archive({"internal": published(100012)}), "status_track_unverified"),
-            (status_archive({"wear:internal": published(200011)}), "status_track_unverified"),
+            (status_archive({"wear:internal": published(WEAR_PREVIOUS)}), "status_track_unverified"),
             (status_archive({"internal": {"result": "pending_release", "http_status": 200, "releases": [
                 {"lifecycle_state": IN_REVIEW, "version_codes": [PHONE]}]}}), "status_track_unverified"),
             (status_archive({"alpha": {"result": "forbidden", "http_status": 403}}), "status_track_unverified"),
@@ -235,10 +243,8 @@ class PlayPromoteTest(unittest.TestCase):
         good = catalog()
         cases = [
             ([entry for entry in good if entry["versionCode"] != WEAR], "candidate_missing"),
-            ([entry for entry in good if entry["versionCode"] != PHONE], "candidate_missing"),
-            ([*good[:2], bundle(PHONE, "a" * 64), *good[3:]], "candidate_conflict"),
-            ([*good[:4], bundle(WEAR, None)], "candidate_conflict"),
-            ([*good, bundle(PHONE + 1)], "candidate_conflict"),
+            ([*good[:5], bundle(WEAR, "a" * 64)], "candidate_conflict"),
+            ([*good[:5], bundle(WEAR, None)], "candidate_conflict"),
             ([*good, bundle(WEAR + 1)], "candidate_conflict"),
             ([*good, bundle(300001)], "candidate_conflict"),
         ]
@@ -251,9 +257,14 @@ class PlayPromoteTest(unittest.TestCase):
     def test_no_write_without_the_exact_track_inventory(self):
         good = inventory()
         cases = [
-            ([*good[:-1], track("production", 100009)], "inventory_mismatch"),
-            ([*good, track("wear:production", 200011)], "inventory_mismatch"),
-            ([*good[:-1], track("production", PHONE, status="draft")], "pending_release"),
+            ([*good[:-1], track("wear:production", WEAR)], "inventory_mismatch"),
+            (good[:-1], "inventory_mismatch"),
+            ([*good[:5], track("production", 100012), good[6]], "inventory_mismatch"),
+            ([*good[:5], good[6]], "inventory_mismatch"),
+            ([*good[:-1], {"track": "wear:production", "releases": [
+                {"status": "completed", "versionCodes": [str(WEAR_PREVIOUS)]},
+                {"status": "draft", "versionCodes": [str(WEAR_PREVIOUS)]},
+            ]}], "pending_release"),
             ([track("alpha", ALPHA), *good[2:]], "inventory_mismatch"),
             ([track("alpha", ALPHA), track("internal", 100012), *good[2:]], "inventory_mismatch"),
             ([*good[:2], track("wear:internal", WEAR, userFraction=0.5), *good[3:]], "inventory_mismatch"),
@@ -267,12 +278,12 @@ class PlayPromoteTest(unittest.TestCase):
                 self.assertNotIn("PRIVATE", json.dumps(report))
 
     def test_wrong_staged_notes_do_not_commit(self):
-        other = [{"language": note["language"], "text": "Other notes."} for note in promote.PHONE_NOTES]
+        other = [{"language": note["language"], "text": "Other notes."} for note in promote.WEAR_NOTES]
         report = self.run_with(
-            "submit", *inspected(), response(track("production", PHONE, releaseNotes=other)), response(status=204),
+            "submit", *inspected(), response(track("wear:production", WEAR, releaseNotes=other)), response(status=204),
         )
-        self.assertEqual(report["track_updates"]["production"]["result"], "track_receipt_notes_mismatch")
-        self.assertEqual(self.mutations()[-2:], [("PUT", f"{EDIT_URL}/tracks/production"), ("DELETE", EDIT_URL)])
+        self.assertEqual(report["track_updates"]["wear:production"]["result"], "track_receipt_notes_mismatch")
+        self.assertEqual(self.mutations()[-2:], [("PUT", f"{EDIT_URL}/tracks/wear:production"), ("DELETE", EDIT_URL)])
         self.assertNotIn(("POST", COMMIT_URL), self.operations())
 
     def test_a_rejected_commit_is_cleaned_up_once(self):
@@ -288,8 +299,6 @@ class PlayPromoteTest(unittest.TestCase):
         cases = [
             ("Changes are sent for review automatically. The query parameter changesNotSentForReview must not be "
              "set.", "review_sent_automatically"),
-            ("Changes cannot be sent for review automatically. Please set the query parameter "
-             "changesNotSentForReview to true.", "review_must_be_sent_from_console"),
             ("PRIVATE_TEXT: no countries or regions are selected for this track.", "countries"),
             ("Only releases with status draft may be created on draft app. PRIVATE_TEXT", "draft_app"),
             ("PRIVATE_TEXT", "unrecognized"),
@@ -301,12 +310,38 @@ class PlayPromoteTest(unittest.TestCase):
                 self.assertEqual(report["commit"]["cause"], cause)
                 self.assertEqual(report["cleanup"]["result"], "deleted")
 
+    def test_a_commit_play_will_not_send_is_left_for_play_console(self):
+        message = (
+            "Changes cannot be sent for review automatically. Please set the query parameter "
+            "changesNotSentForReview to true. PRIVATE_TEXT"
+        )
+        report = self.run_with(
+            "submit", *precommit(), http_error(400, message), response({"id": EDIT_ID}),
+            live("wear:production", WEAR, NOT_SENT),
+        )
+        self.assertEqual(report["result"], "committed_not_sent_for_review")
+        self.assertEqual(report["commit_sent_by_play"]["cause"], "review_must_be_sent_from_console")
+        self.assertEqual(report["commit"]["result"], "acknowledged")
+        self.assertEqual(report["review_observation"]["result"], "observed_not_sent_for_review")
+        self.assertEqual(report["cleanup"]["result"], "not_attempted")
+        commits = [url for method, url in self.operations() if method == "POST" and ":commit" in url]
+        self.assertEqual(commits, [COMMIT_URL, f"{COMMIT_URL}&changesNotSentForReview=true"])
+
+        # A second refusal is final, and the edit is deleted once.
+        report = self.run_with(
+            "submit", *precommit(), http_error(400, message), http_error(400, "PRIVATE_TEXT"), response(status=204),
+        )
+        self.assertEqual(report["result"], "rejected")
+        self.assertEqual(report["commit"]["cause"], "unrecognized")
+        self.assertEqual(report["cleanup"]["result"], "deleted")
+        self.assertEqual(self.mutations().count(("DELETE", EDIT_URL)), 1)
+
     def test_an_ambiguous_commit_is_reconciled_by_reading_the_production_tracks(self):
         cases = [
-            ([live("production", PHONE, NOT_SENT), live("wear:production", WEAR, NOT_SENT)], "commit_observed"),
-            ([live("production", PHONE, NOT_SENT), response(status=204)], "commit_indeterminate"),
-            ([http_error(403, "Listing releases quota exceeded"), live("wear:production", WEAR, NOT_SENT)],
-             "commit_indeterminate"),
+            ([live("wear:production", WEAR, NOT_SENT)], "commit_observed"),
+            ([live("wear:production", WEAR, IN_REVIEW)], "commit_observed"),
+            ([response(status=204)], "commit_indeterminate"),
+            ([http_error(403, "Listing releases quota exceeded")], "commit_indeterminate"),
         ]
         for index, (observations, result) in enumerate(cases):
             with self.subTest(case=index, result=result):

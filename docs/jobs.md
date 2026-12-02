@@ -38,9 +38,11 @@ Jobs that do not follow the layout yet:
   write the publisher compares the exact track inventory of a fresh Play edit, and the commit fails if changes
   are in review. Do not rerun the preflight repeatedly. `production-submit` builds and uploads nothing: it reads
   the status, proves in a deleted edit that Play holds the bundles named in `play_promote.py` with the digests the
-  earlier preflight builds archived, asks for approval with that text, then stages both Production tracks and
-  commits them. With managed publishing off Play sends the commit for review itself and rejects
-  `changesNotSentForReview=true`. A rejected commit records only the name of a known cause from Play's message. Bundles
+  earlier preflight builds archived, asks for approval with that text, then stages the Production tracks named there
+  and commits them. With managed publishing off Play sends the commit for review itself and rejects
+  `changesNotSentForReview=true`, except while changes it rejected wait in Play Console: then it refuses to send the
+  commit and asks for that parameter. `internal-submit` and `production-submit` then commit the same edit once more
+  with it and report `committed_not_sent_for_review`; send the changes from Publishing overview. A rejected commit records only the name of a known cause from Play's message. Bundles
   must be signed by the Vault upload key used for the build; no fingerprint is kept in this repository. The old
   `android/cloud-cost-widgets-release`, which loaded a pinned commit of an unmerged branch, was deleted on
   2026-11-25.

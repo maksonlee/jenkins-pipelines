@@ -449,6 +449,23 @@ class PlayPublishTest(unittest.TestCase):
         self.assertEqual(self.mutations()[-2:], [("PUT", f"{EDIT_URL}/tracks/wear:internal"), ("DELETE", EDIT_URL)])
         self.assertNotIn(("POST", COMMIT_URL), self.operations())
 
+
+    def test_a_commit_play_will_not_send_is_left_for_play_console(self):
+        message = (
+            "Changes cannot be sent for review automatically. Please set the query parameter "
+            "changesNotSentForReview to true. PRIVATE_TEXT"
+        )
+        report = self.run_with(
+            *completed_precommit(), http_error(400, message), response({"id": EDIT_ID}),
+            live(WEAR_TRACK, WEAR, NOT_SENT),
+        )
+        self.assertEqual(report["result"], "committed_not_sent_for_review")
+        self.assertEqual(report["commit_sent_by_play"]["cause"], "review_must_be_sent_from_console")
+        self.assertEqual(report["review_observation"]["result"], "observed_not_sent_for_review")
+        self.assertEqual(report["cleanup"]["result"], "not_attempted")
+        commits = [url for method, url in self.operations() if method == "POST" and ":commit" in url]
+        self.assertEqual(commits, [COMMIT_URL, f"{COMMIT_URL}&changesNotSentForReview=true"])
+        self.assertNotIn(("DELETE", EDIT_URL), self.operations())
     def test_hard_prerequisite_and_existing_review_have_one_cleanup(self):
         cases = [
             (400, "Only releases with status draft may be created on draft app. PRIVATE_TEXT", None),

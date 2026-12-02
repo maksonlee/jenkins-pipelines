@@ -88,6 +88,20 @@ PREREQUISITE_PATTERNS = {
     ),
 }
 
+# Play gives the cause of a refused commit only in its message, which can quote private values, so only the name of
+# a known cause is recorded. The first match wins.
+COMMIT_CAUSES = (
+    ("review_must_be_sent_from_console", r"cannot be sent for review automatically|changesNotSentForReview to true"),
+    ("review_sent_automatically", r"sent for review automatically|changesNotSentForReview must not be set"),
+    ("countries", r"\bcountr(?:y|ies)\b|\bregions?\b"),
+    ("release_notes", r"release notes|recent changes|\blanguage\b"),
+    ("version_code", r"version ?code"),
+    ("in_review", r"\bin review\b"),
+    *PREREQUISITE_PATTERNS.items(),
+)
+# While changes that Play rejected wait in Play Console, Play does not send a commit for review itself and asks for
+# changesNotSentForReview=true. Release #21 (2026-12-02) met this after the Wear OS review rejected 1.0.11.
+NOT_SENT_COMMIT_QUERY = f"{COMMIT_QUERY}&changesNotSentForReview=true"
 
 def publish_error_details(response):
     error = read_google_error(response)
@@ -335,11 +349,48 @@ def stage_target_tracks(opener, token, edit_url, report):
     return True
 
 
-def commit_edit(opener, token, edit_url, edit_id):
-    receipt, status = publisher_request(opener, token, "POST", f"{edit_url}:commit?{COMMIT_QUERY}")
+def commit_error_details(response):
+    error = read_google_error(response)
+    details = filter_google_error(error)
+    message = error.get("message")
+    if isinstance(message, str):
+        flags = re.IGNORECASE | re.DOTALL
+        if response.code in {400, 403, 404, 409, 412}:
+            prerequisite = next(
+                (name for name, pattern in PREREQUISITE_PATTERNS.items() if re.search(pattern, message, flags)), None,
+            )
+            if prerequisite:
+                details["prerequisite"] = prerequisite
+        details["cause"] = next(
+            (name for name, pattern in COMMIT_CAUSES if re.search(pattern, message, flags)), "unrecognized",
+        )
+    return details
+
+
+def commit_edit(opener, token, edit_url, edit_id, query=COMMIT_QUERY):
+    request = urllib.request.Request(
+        f"{edit_url}:commit?{query}", headers={"Authorization": f"Bearer {token}"}, method="POST",
+    )
+    receipt, status = request_json(opener, request, collect_error=commit_error_details)
     if require_edit_id(receipt, status) != edit_id:
         raise PreflightError("edit_receipt_mismatch", status)
     return status
+
+
+def commit_for_review(opener, token, edit_url, edit_id, report):
+    """Commit the edit and return (status, sent_by_play).
+
+    Play normally sends the commit for review itself. When it refuses because changes must be sent from Play
+    Console, the same edit is committed once more with changesNotSentForReview=true, and its changes wait in
+    Publishing overview until they are sent from there. Any other refusal raises.
+    """
+    try:
+        return commit_edit(opener, token, edit_url, edit_id), True
+    except PreflightError as error:
+        if error.http_status != 400 or error.details.get("cause") != "review_must_be_sent_from_console":
+            raise
+        report["commit_sent_by_play"] = error_outcome(error)
+    return commit_edit(opener, token, edit_url, edit_id, NOT_SENT_COMMIT_QUERY), False
 
 
 def observe_submission(opener, token):
@@ -408,7 +459,7 @@ def publish_edit(opener, token, edit_id, bundles, signed_digests, report):
 
         cleanup_allowed = False
         try:
-            status = commit_edit(opener, token, edit_url, edit_id)
+            status, sent_by_play = commit_for_review(opener, token, edit_url, edit_id, report)
         except PreflightError as error:
             report["commit"] = error_outcome(error)
             if error.http_status in {400, 401, 403, 404, 409, 412, 422}:
@@ -418,7 +469,7 @@ def publish_edit(opener, token, edit_id, bundles, signed_digests, report):
             report["result"] = "commit_indeterminate"
         else:
             report["commit"] = outcome("acknowledged", status)
-            report["result"] = "committed"
+            report["result"] = "committed" if sent_by_play else "committed_not_sent_for_review"
 
         report["review_observation"] = observe_submission(opener, token)
         if (
@@ -519,7 +570,7 @@ def main(argv):
     except (OSError, ValueError):
         print("Could not write Google Play internal testing submission evidence.", file=sys.stderr)
         return 1
-    return 0 if report["result"] in {"committed", "submission_observed"} else 1
+    return 0 if report["result"] in {"committed", "committed_not_sent_for_review", "submission_observed"} else 1
 
 
 if __name__ == "__main__":

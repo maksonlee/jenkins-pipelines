@@ -1,38 +1,27 @@
-"""Promote the phone and Wear OS bundles on Internal testing to both Production tracks in one guarded edit.
+"""Promote the Wear OS bundle on Internal testing to Wear OS Production in one guarded edit.
 
 `check` opens an edit, proves Play's bundle catalog and track inventory, deletes the edit and writes the approval
-text. `submit` repeats the proof in a new edit, stages both Production releases and commits them. Managed publishing
-is off, so Play sends the commit for review itself. No bundle is uploaded: both were built, signed and verified by
-earlier release builds and are already on Play.
+text. `submit` repeats the proof in a new edit, stages the Production release and commits it. Managed publishing is
+off, so Play sends the commit for review itself. No bundle is uploaded: it was built, signed and verified by an
+earlier release build and is already on Play.
 """
 
 import json
 import os
-import re
 import sys
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from play_alpha_status import TRACK_NAMES as STATUS_TRACKS, lifecycle_error
-from play_preflight import APPLICATION_URL, PACKAGE_NAME, NoRedirect, PreflightError, get_access_token, request_json
-from play_publish import PREREQUISITE_PATTERNS, cleanup_edit, publisher_request
+from play_preflight import APPLICATION_URL, PACKAGE_NAME, NoRedirect, PreflightError, get_access_token
+from play_publish import cleanup_edit, commit_for_review, publisher_request
 from play_submission_preflight import (
-    edit_request, error_outcome, filter_google_error, outcome, read_edit_section, read_google_error, read_live_track,
-    repeated_field, require_edit_id, summarize_bundles, summarize_edit_track,
+    edit_request, error_outcome, outcome, read_edit_section, read_live_track, repeated_field, require_edit_id,
+    summarize_bundles, summarize_edit_track,
 )
 
 
-PHONE_NOTES = [
-    {"language": "en-US", "text": (
-        "First release: see the AWS-reported spending of your monthly cost budgets in the app, in a home-screen "
-        "widget and on a paired Wear OS watch. Tap Try demo to look around without an AWS account."
-    )},
-    {"language": "zh-TW", "text": (
-        "第一個正式版：在 App、桌面小工具和配對的 Wear OS 手錶上查看 AWS 回報的每月成本預算支出。"
-        "點「體驗示範」，不需要 AWS 帳號也能先看看。"
-    )},
-]
 WEAR_NOTES = [
     {"language": "en-US", "text": (
         "First release: see the AWS-reported spending of your monthly cost budgets in the watch app, a Tile and "
@@ -45,25 +34,30 @@ WEAR_NOTES = [
 ]
 PRODUCTION = "production"
 WEAR_PRODUCTION = "wear:production"
-SOURCE_SHA = "3b563cc10500d16c2175941d9eb8edfc5fc3b56a"
-TRACKS = {PRODUCTION: 100013, WEAR_PRODUCTION: 200012}
-VERSION_NAMES = {PRODUCTION: "1.0.12", WEAR_PRODUCTION: "1.0.11"}
-FORM_FACTOR_NAMES = {PRODUCTION: "phone", WEAR_PRODUCTION: "Wear OS"}
-RELEASE_NOTES = {PRODUCTION: PHONE_NOTES, WEAR_PRODUCTION: WEAR_NOTES}
-# Release #14 built, signed and verified the phone bundle from SOURCE_SHA and #15 committed it to Internal
-# testing; #16 and #17 did the same for the Wear OS bundle. These are the digests #14 and #16 archived.
+SOURCE_SHA = "f0b0b96181f54d8ac48acbf0a8b6acb341048762"
+# The Wear OS review rejected 1.0.11 (200012) under WO-V13. Wear OS 1.0.12 uses a black background and replaces it;
+# the phone stays at 1.0.12 (100013) on Production.
+TRACKS = {WEAR_PRODUCTION: 200013}
+VERSION_NAMES = {WEAR_PRODUCTION: "1.0.12"}
+FORM_FACTOR_NAMES = {WEAR_PRODUCTION: "Wear OS"}
+# The Wear OS app never passed review, so Production users get it for the first time.
+RELEASE_NOTES = {WEAR_PRODUCTION: WEAR_NOTES}
+# Release #20 built, signed and verified the Wear OS bundle from SOURCE_SHA and #21 committed it to Internal
+# testing. This is the digest #20 archived.
 BUNDLE_SHA256 = {
-    100013: "0b5789a3b1757043ca61825f4a4d0ed2e6c62c99fdc606ad7d13361d133a0aab",
-    200012: "e26d84c29443f01596acf2a63867311e6e259f245db15739a52e0f2cfde58cd3",
+    200013: "08951a04c6baa939c42d8eaa70d056587501634bdaae58642a306e0c6ceb8604",
 }
-BUILT_BY = {PRODUCTION: (14, 15), WEAR_PRODUCTION: (16, 17)}
-# Every track that holds a release before the promotion. Both Production tracks must be empty. The Open testing
-# tracks are inactive but still list 1.0.4, as the internal publisher records.
+BUILT_BY = {WEAR_PRODUCTION: (20, 21)}
+# Release #19 (2026-11-26) put 200012 on Wear OS Production; the promotion replaces it.
+PREDECESSORS = {WEAR_PRODUCTION: 200012}
+# Every track that holds a release before the promotion. Phone Production stays unchanged. The Open testing tracks
+# are inactive but still list 1.0.4, as the internal publisher records.
 EXPECTED_ACTIVE = {
-    "alpha": 100009, "internal": 100013, "wear:internal": 200012, "beta": 100005, "wear:beta": 200005,
+    "alpha": 100009, "internal": 100013, "wear:internal": 200013, "beta": 100005, "wear:beta": 200005,
+    PRODUCTION: 100013, **PREDECESSORS,
 }
-# The archived lifecycle read must show the promoted bundles published on Internal testing.
-SOURCE_TRACKS = {PRODUCTION: "internal", WEAR_PRODUCTION: "wear:internal"}
+# The archived lifecycle read must show the promoted bundle published on Internal testing.
+SOURCE_TRACKS = {WEAR_PRODUCTION: "wear:internal"}
 REPORTED_TRACKS = {
     f"{prefix}{name}" for prefix in ("", "wear:") for name in ("production", "beta", "alpha", "internal")
 }
@@ -74,33 +68,23 @@ SUBMITTED_STATES = {
 }
 QUOTA_REASON = "listing_releases_quota_exceeded"
 MAX_STATUS_AGE_SECONDS = 30 * 60
-# Build #18 also passed changesNotSentForReview=true, and Play rejected the commit with 400 INVALID_ARGUMENT
-# without a named reason. With managed publishing off, Play sends a commit for review itself.
-COMMIT_QUERY = "changesInReviewBehavior=ERROR_IF_IN_REVIEW"
-# Play gives the cause of a rejected commit only in its message, which can quote private values, so only the name
-# of a known cause is recorded. The first match wins.
-COMMIT_CAUSES = (
-    ("review_must_be_sent_from_console", r"cannot be sent for review automatically|changesNotSentForReview to true"),
-    ("review_sent_automatically", r"sent for review automatically|changesNotSentForReview must not be set"),
-    ("countries", r"\bcountr(?:y|ies)\b|\bregions?\b"),
-    ("release_notes", r"release notes|recent changes|\blanguage\b"),
-    ("version_code", r"version ?code"),
-    ("in_review", r"\bin review\b"),
-    *PREREQUISITE_PATTERNS.items(),
-)
+# Build #18 passed changesNotSentForReview=true while Play would send the commit itself, and Play rejected it with
+# 400 INVALID_ARGUMENT. commit_for_review passes it only when Play asks for it.
 EDIT_ROOT = f"{APPLICATION_URL}/edits"
 
 
 def approval_text():
     parts = [
         f"{FORM_FACTOR_NAMES[track]} {VERSION_NAMES[track]} ({code}) to Production"
-        f"{' (Wear OS)' if track == WEAR_PRODUCTION else ''}, AAB SHA-256 {BUNDLE_SHA256[code]}, "
+        f"{' (Wear OS)' if track == WEAR_PRODUCTION else ''}, replacing {PREDECESSORS[track]}, "
+        f"AAB SHA-256 {BUNDLE_SHA256[code]}, "
         f"built by release #{BUILT_BY[track][0]} and on Internal testing since #{BUILT_BY[track][1]}"
         for track, code in TRACKS.items()
     ]
     return (
         f"Promote {PACKAGE_NAME}: " + "; ".join(parts) + f". Source {SOURCE_SHA}. Play's bundle catalog matched "
-        "both digests in this build. Every testing track stays unchanged. Play sends the commit for review."
+        "the digest in this build. Phone Production and every testing track stay unchanged. Play sends the commit "
+        "for review."
     )
 
 
@@ -227,28 +211,6 @@ def inspect_edit(opener, token, edit_url, report):
     return True
 
 
-def commit_error_details(response):
-    error = read_google_error(response)
-    details = filter_google_error(error)
-    message = error.get("message")
-    if isinstance(message, str):
-        details["cause"] = next(
-            (name for name, pattern in COMMIT_CAUSES if re.search(pattern, message, re.IGNORECASE | re.DOTALL)),
-            "unrecognized",
-        )
-    return details
-
-
-def commit_edit(opener, token, edit_url, edit_id):
-    request = urllib.request.Request(
-        f"{edit_url}:commit?{COMMIT_QUERY}", headers={"Authorization": f"Bearer {token}"}, method="POST",
-    )
-    receipt, status = request_json(opener, request, collect_error=commit_error_details)
-    if require_edit_id(receipt, status) != edit_id:
-        raise PreflightError("edit_receipt_mismatch", status)
-    return status
-
-
 def stage_tracks(opener, token, edit_url, report):
     for track, code in TRACKS.items():
         notes = RELEASE_NOTES[track]
@@ -348,7 +310,7 @@ def run(mode, status_path, encoded):
             return report
         cleanup_allowed = False
         try:
-            status = commit_edit(opener, token, edit_url, edit_id)
+            status, sent_by_play = commit_for_review(opener, token, edit_url, edit_id, report)
         except PreflightError as error:
             report["commit"] = error_outcome(error)
             if error.http_status in {400, 401, 403, 404, 409, 412, 422}:
@@ -358,7 +320,7 @@ def run(mode, status_path, encoded):
             report["result"] = "commit_indeterminate"
         else:
             report["commit"] = outcome("acknowledged", status)
-            report["result"] = "committed"
+            report["result"] = "committed" if sent_by_play else "committed_not_sent_for_review"
         report["review_observation"] = observe(opener, token)
         if report["result"] == "commit_indeterminate" and report["review_observation"]["result"] != "unconfirmed":
             report["result"] = "commit_observed"
@@ -388,7 +350,7 @@ def main(argv):
         return 1
     if mode == "check":
         return 0 if report["result"] == "checked" else 1
-    return 0 if report["result"] in {"committed", "commit_observed"} else 1
+    return 0 if report["result"] in {"committed", "committed_not_sent_for_review", "commit_observed"} else 1
 
 
 if __name__ == "__main__":
