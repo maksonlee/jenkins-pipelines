@@ -4,6 +4,8 @@
 androidRelease(
     repo: 'learn-chess',
     packageName: 'com.maksonlee.learnchess',
+    // The app is signed with the shared upload key; the AAB signer must match its Vault certificate_sha256.
+    verifyUploadCertificate: true,
     verifyTasks: [
         ':core:chess:test', ':core:lesson:test', ':tools:content-validator:run',
         ':app:testDebugUnitTest', ':app:lintDebug'
