@@ -42,12 +42,12 @@ VERSION_NAMES = {WEAR_PRODUCTION: "1.0.12"}
 FORM_FACTOR_NAMES = {WEAR_PRODUCTION: "Wear OS"}
 # The Wear OS app never passed review, so Production users get it for the first time.
 RELEASE_NOTES = {WEAR_PRODUCTION: WEAR_NOTES}
-# Release #20 built, signed and verified the Wear OS bundle from SOURCE_SHA and #21 committed it to Internal
-# testing. This is the digest #20 archived.
+# Release #22 built, signed and verified the Wear OS bundle from SOURCE_SHA and #23 committed it to Internal
+# testing. This is the digest #22 archived; #20 built the same bytes, but Play refused #21's commit.
 BUNDLE_SHA256 = {
     200013: "08951a04c6baa939c42d8eaa70d056587501634bdaae58642a306e0c6ceb8604",
 }
-BUILT_BY = {WEAR_PRODUCTION: (20, 21)}
+BUILT_BY = {WEAR_PRODUCTION: (22, 23)}
 # Release #19 (2026-11-26) put 200012 on Wear OS Production; the promotion replaces it.
 PREDECESSORS = {WEAR_PRODUCTION: 200012}
 # Every track that holds a release before the promotion. Phone Production stays unchanged. The Open testing tracks

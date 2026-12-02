@@ -169,7 +169,7 @@ class PlayPromoteTest(unittest.TestCase):
         text = promote.approval_text()
         for fact in (
             PACKAGE, "Wear OS 1.0.12 (200013) to Production (Wear OS), replacing 200012,", WEAR_DIGEST,
-            "#20", "#21", promote.SOURCE_SHA, "Phone Production and every testing track stay unchanged",
+            "#22", "#23", promote.SOURCE_SHA, "Phone Production and every testing track stay unchanged",
         ):
             self.assertIn(fact, text)
         self.assertNotIn("phone 1.0.12", text)
