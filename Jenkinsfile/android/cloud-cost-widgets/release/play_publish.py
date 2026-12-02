@@ -1,4 +1,4 @@
-"""Advance Wear OS Internal testing to 200012 in one guarded edit; every phone track stays unchanged."""
+"""Advance Wear OS Internal testing to 200013 in one guarded edit; every other track stays unchanged."""
 
 import hashlib
 import json
@@ -24,35 +24,36 @@ from verify_submission_artifacts import ArtifactVerificationError, load_release_
 
 WEAR_NOTES = [
     {"language": "en-US", "text": (
-        "In budget details, filters read as plain text, such as SERVICE = Amazon Simple Storage Service, and "
-        "budgets without filters no longer show raw AWS data."
+        "The watch app uses a black background on every screen, as Wear OS recommends. The theme setting was removed."
     )},
     {"language": "zh-TW", "text": (
-        "預算詳細資料中的篩選條件改用看得懂的文字顯示，例如 SERVICE = Amazon Simple Storage Service；"
-        "沒有篩選條件的預算不再顯示 AWS 的原始資料。"
+        "手錶 App 的每個畫面都改用黑色背景，符合 Wear OS 的建議。主題設定已移除。"
     )},
 ]
 PHONE_ALPHA = "alpha"
 PHONE_INTERNAL = "internal"
 WEAR_INTERNAL = "wear:internal"
-WEAR_VERSION_NAME = "1.0.11"
-# Wear OS 1.0.11 shows budget filters as readable lines, so it ships alone beside phone 1.0.12, which #15
-# committed with the same change.
-TRACKS = {WEAR_INTERNAL: 200012}
+WEAR_VERSION_NAME = "1.0.12"
+# The Wear OS review rejected 1.0.11 under WO-V13. Wear OS 1.0.12 uses a black background on every screen and ships
+# alone; the phone stays at 1.0.12.
+TRACKS = {WEAR_INTERNAL: 200013}
 FORM_FACTORS = {WEAR_INTERNAL: "wear"}
 SIGNED_DIGEST_PARAMETERS = {WEAR_INTERNAL: "SIGNED_WEAR_SHA256"}
 # The alpha-status run of android/cloud-cost-widgets/release #2 (2026-11-24) read phone Alpha 100009 as published,
 # #11 (2026-11-25) committed Wear OS Internal 200012 (1.0.11) and #15 phone Internal 100013 (1.0.12). The phone
 # tracks are guarded and left unchanged.
-PREDECESSORS = {WEAR_INTERNAL: 200011}
+PREDECESSORS = {WEAR_INTERNAL: 200012}
 UNCHANGED_PHONE = {PHONE_ALPHA: 100009, PHONE_INTERNAL: 100013}
 RELEASE_NOTES = {WEAR_INTERNAL: WEAR_NOTES}
 # Build #22's edit inventory also listed 1.0.4 on both Open testing tracks. Play Console shows the phone track
 # paused with that release superseded and the Wear OS track inactive. This release leaves both unchanged.
 INACTIVE_OPEN_TESTING = {"beta": 100005, "wear:beta": 200005}
-EXPECTED_ACTIVE = {**UNCHANGED_PHONE, **INACTIVE_OPEN_TESTING, **PREDECESSORS}
-# The tracks whose lifecycle the archived status read covers; all of them hold a release. A track without one,
-# such as production, must be absent from the fresh edit inventory, which is compared exactly before any write.
+# Release #19 (2026-11-26) promoted phone 100013 and Wear OS 200012 to Production. Both stay unchanged here; Wear OS
+# Production moves to 200013 in a later production-submit run.
+UNCHANGED_PRODUCTION = {"production": 100013, "wear:production": 200012}
+EXPECTED_ACTIVE = {**UNCHANGED_PHONE, **INACTIVE_OPEN_TESTING, **UNCHANGED_PRODUCTION, **PREDECESSORS}
+# The tracks whose lifecycle the archived status read covers; all of them hold a release. The others, including
+# both Production tracks, are proven by the fresh edit inventory, which is compared exactly before any write.
 GUARDED_TRACKS = (*UNCHANGED_PHONE, *TRACKS)
 REPORTED_TRACKS = {
     f"{prefix}{name}" for prefix in ("", "wear:") for name in ("production", "beta", "alpha", "internal")

@@ -22,14 +22,16 @@ UPLOAD_URL = (
 COMMIT_URL = f"{EDIT_URL}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW"
 PHONE_TRACK = "internal"
 WEAR_TRACK = "wear:internal"
-# This release ships Wear OS 1.0.11 alone. The phone stays at 100013 on Internal testing and 100009 on Alpha.
+# This release ships Wear OS 1.0.12 alone. The phone stays at 100013 on Internal testing and Production and 100009
+# on Alpha; Wear OS Production stays at 200012.
 PHONE = 100013
-WEAR = 200012
-WEAR_PREDECESSOR = 200011
+WEAR = 200013
+WEAR_PREDECESSOR = 200012
+WEAR_PRODUCTION = 200012
 ALPHA = 100009
 PHONE_BETA = 100005
 WEAR_BETA = 200005
-WEAR_BUNDLE = b"verified test wear bytes for 1.0.11"
+WEAR_BUNDLE = b"verified test wear bytes for 1.0.12"
 WEAR_DIGEST = hashlib.sha256(WEAR_BUNDLE).hexdigest()
 RELEASE_INPUTS = {
     "PRODUCT_SHA": "a" * 40,
@@ -119,6 +121,7 @@ def expected_inventory():
     return [
         track("alpha", ALPHA), track(PHONE_TRACK, PHONE), track(WEAR_TRACK, WEAR_PREDECESSOR),
         track("beta", PHONE_BETA), track("wear:beta", WEAR_BETA),
+        track("production", PHONE), track("wear:production", WEAR_PRODUCTION),
     ]
 
 
@@ -178,6 +181,7 @@ class PlayPublishTest(unittest.TestCase):
         self.assertEqual(publish.PREDECESSORS, {WEAR_TRACK: WEAR_PREDECESSOR})
         self.assertEqual(publish.EXPECTED_ACTIVE, {
             "alpha": ALPHA, PHONE_TRACK: PHONE, "beta": PHONE_BETA, "wear:beta": WEAR_BETA, WEAR_TRACK: WEAR_PREDECESSOR,
+            "production": PHONE, "wear:production": WEAR_PRODUCTION,
         })
         # The archived status read must cover exactly the guarded tracks.
         self.assertEqual(set(publish.GUARDED_TRACKS), set(TRACK_NAMES))
@@ -190,7 +194,7 @@ class PlayPublishTest(unittest.TestCase):
         report = self.run_with(*completed_precommit(), response({"id": EDIT_ID}), live(WEAR_TRACK, WEAR))
 
         self.assertEqual(report["result"], "committed")
-        self.assertEqual(report["version_names"], {"wear": "1.0.11"})
+        self.assertEqual(report["version_names"], {"wear": "1.0.12"})
         self.assertEqual(report["build_number"], 19)
         self.assertEqual(report["candidates"], {WEAR_TRACK: {"version_code": WEAR, "sha256": WEAR_DIGEST}})
         self.loader.assert_called_once_with(
@@ -225,11 +229,11 @@ class PlayPublishTest(unittest.TestCase):
         self.assertEqual(requests[3].get_header("Content-type"), "application/octet-stream")
         self.assertEqual(json.loads(requests[4].data), {
             "track": "wear:internal",
-            "releases": [{"versionCodes": ["200012"], "status": "completed", "releaseNotes": publish.WEAR_NOTES}],
+            "releases": [{"versionCodes": ["200013"], "status": "completed", "releaseNotes": publish.WEAR_NOTES}],
         })
         self.assertIsNone(requests[5].data)
-        # No phone track is ever written.
-        for name in ("internal", "alpha", "beta", "production"):
+        # No phone track and no other Wear OS track is ever written.
+        for name in ("internal", "alpha", "beta", "production", "wear:beta", "wear:production"):
             self.assertNotIn(("PUT", f"{EDIT_URL}/tracks/{name}"), self.operations())
 
     def test_release_notes_fit_play_limits(self):
@@ -334,8 +338,10 @@ class PlayPublishTest(unittest.TestCase):
             ([*good[:2], track(WEAR_TRACK, WEAR), *good[3:]], "fresh_inventory_mismatch"),
             ([*good[:2], track(WEAR_TRACK, WEAR_PREDECESSOR, userFraction=0.5), *good[3:]], "fresh_inventory_mismatch"),
             (good[:-1], "fresh_inventory_mismatch"),
-            ([*good[:3], track("beta", 100006), good[4]], "fresh_inventory_mismatch"),
-            ([*good, track("production", 100009)], "fresh_inventory_mismatch"),
+            ([*good[:3], track("beta", 100006), *good[4:]], "fresh_inventory_mismatch"),
+            ([*good[:5], track("production", 100012), good[6]], "fresh_inventory_mismatch"),
+            ([*good[:6], track("wear:production", WEAR)], "fresh_inventory_mismatch"),
+            (good[:5], "fresh_inventory_mismatch"),
             ([*good, track("PRIVATE_UNRELATED", 100004, status="draft")], "unrelated_pending_release"),
         ]
         for index, (tracks, failure) in enumerate(cases):
@@ -356,9 +362,13 @@ class PlayPublishTest(unittest.TestCase):
             "alpha": {"releases": [{"status": "completed", "version_codes": [ALPHA]}], "custom_targeting": True},
             "beta": {"releases": [{"status": "completed", "version_codes": [PHONE_BETA]}], "custom_targeting": False},
             "internal": {"releases": [{"status": "completed", "version_codes": [PHONE]}], "custom_targeting": False},
+            "production": {"releases": [{"status": "completed", "version_codes": [PHONE]}], "custom_targeting": False},
             "wear:alpha": {"releases": [{"status": "completed", "version_codes": [200006]}], "custom_targeting": False},
             "wear:beta": {"releases": [{"status": "completed", "version_codes": [WEAR_BETA]}], "custom_targeting": False},
             "wear:internal": {"releases": [{"status": "completed", "version_codes": [WEAR_PREDECESSOR]}], "custom_targeting": False},
+            "wear:production": {
+                "releases": [{"status": "completed", "version_codes": [WEAR_PRODUCTION]}], "custom_targeting": False,
+            },
         })
         self.assertEqual(report["track_inventory"]["other_active_track_count"], 1)
 

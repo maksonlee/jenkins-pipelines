@@ -107,13 +107,13 @@ class ReleaseArchiveTest(unittest.TestCase):
         tool.write_bytes(b'bundletool fixture')
         self.enterContext(patch.multiple(verifier, BUNDLETOOL=tool, BUNDLETOOL_SHA=verifier.sha256(tool)))
         self.enterContext(patch.dict('os.environ', {
-            'PRODUCT_SHA': self.source_commit, 'WEAR_VERSION_NAME': '1.0.11', 'WEAR_VERSION_CODE': '200012',
+            'PRODUCT_SHA': self.source_commit, 'WEAR_VERSION_NAME': '1.0.12', 'WEAR_VERSION_CODE': '200013',
         }))
 
     def verified(self, form_factor):
         self.assertEqual(form_factor, 'wear')
         fields = verify_manifest(
-            manifest('200012', '30', '35', WATCH, STANDALONE, version='1.0.11'), '1.0.11', '200012', 'wear',
+            manifest('200013', '30', '35', WATCH, STANDALONE, version='1.0.12'), '1.0.12', '200013', 'wear',
         )
         return fields | {
             'sha256': verifier.sha256(self.bundles[form_factor]),
@@ -122,17 +122,17 @@ class ReleaseArchiveTest(unittest.TestCase):
 
     def test_only_the_wear_bundle_is_released(self):
         self.assertEqual([entry[0] for entry in verifier.RELEASE_BUNDLES], ['wear'])
-        self.assertEqual((verifier.WEAR_VERSION_NAME, verifier.WEAR_VERSION_CODE), ('1.0.11', '200012'))
+        self.assertEqual((verifier.WEAR_VERSION_NAME, verifier.WEAR_VERSION_CODE), ('1.0.12', '200013'))
 
     def test_the_wear_bundle_is_verified_and_archived(self):
         results = {form_factor: self.verified(form_factor) for form_factor in ('wear',)}
         with patch.object(verifier, 'verify_bundle', side_effect=lambda bundle, form_factor, *_: results[form_factor]) as verify:
             verifier.archive_release_bundles(self.root, self.evidence)
         self.assertEqual([call.args for call in verify.call_args_list], [
-            (self.bundles['wear'], 'wear', '1.0.11', '200012', self.upload_certificate),
+            (self.bundles['wear'], 'wear', '1.0.12', '200013', self.upload_certificate),
         ])
         archive = self.evidence / 'bundles'
-        names = {'wear': 'wear-1.0.11-200012.aab'}
+        names = {'wear': 'wear-1.0.12-200013.aab'}
         self.assertEqual({path.name for path in archive.iterdir()}, {*names.values(), 'SHA256SUMS'})
         for form_factor, name in names.items():
             self.assertEqual((archive / name).read_bytes(), self.bundles[form_factor].read_bytes())

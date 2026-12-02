@@ -29,12 +29,12 @@ pipeline {
     }
 
     environment {
-        // Wear OS 1.0.11 ships alone: only the Wear OS bundle is built, verified and submitted. The phone app stays
-        // at 1.0.12 (100013) on Internal testing and every other phone track is unchanged. production-submit does not
-        // use these values: play_promote.py names the bundles it promotes.
-        PRODUCT_SHA = '3b563cc10500d16c2175941d9eb8edfc5fc3b56a'
-        WEAR_VERSION_NAME = '1.0.11'
-        WEAR_VERSION_CODE = '200012'
+        // Wear OS 1.0.12 ships alone: only the Wear OS bundle is built, verified and submitted. The phone app stays
+        // at 1.0.12 (100013) on Internal testing and Production, and every other phone track is unchanged.
+        // production-submit does not use these values: play_promote.py names the bundles it promotes.
+        PRODUCT_SHA = 'f0b0b96181f54d8ac48acbf0a8b6acb341048762'
+        WEAR_VERSION_NAME = '1.0.12'
+        WEAR_VERSION_CODE = '200013'
         RELEASE_TOOLS = 'Jenkinsfile/android/cloud-cost-widgets/release'
     }
 
@@ -206,9 +206,9 @@ python3 "$RELEASE_TOOLS/verify_submission_artifacts.py" signed-input/release-evi
                 // Shorter than the publisher's 30-minute limit on the age of the preflight's Play status read.
                 timeout(time: 25, unit: 'MINUTES') {
                     input message: "Submit Wear OS ${env.WEAR_VERSION_NAME} (${env.WEAR_VERSION_CODE}) of " +
-                            "com.maksonlee.cloudcost.aws to Internal testing (Wear OS), replacing 200011? Source " +
+                            "com.maksonlee.cloudcost.aws to Internal testing (Wear OS), replacing 200012? Source " +
                             "${env.PRODUCT_SHA}, preflight build #${params.SIGNED_BUILD}, AAB SHA-256 " +
-                            "${env.SIGNED_WEAR_SHA256}. Every phone track stays unchanged."
+                            "${env.SIGNED_WEAR_SHA256}. Every phone track and Wear OS Production stay unchanged."
                 }
             }
         }
@@ -245,8 +245,8 @@ python3 "$RELEASE_TOOLS/play_promote.py" submit release-evidence/alpha-status.js
             steps {
                 script {
                     writeFile file: 'release-evidence/release-sequencing.txt', text:
-                            'The requested release target is Internal testing (Wear OS) for the watch app, version 200011 to 200012.\n' +
-                            'Phone Internal testing 100013, phone Closed testing Alpha 100009 and both production tracks stay unchanged.\n' +
+                            'The requested release target is Internal testing (Wear OS) for the watch app, version 200012 to 200013.\n' +
+                            'Phone Internal testing 100013, phone Closed testing Alpha 100009, phone Production 100013 and Wear OS Production 200012 stay unchanged.\n' +
                             'Open evidence includes intended review access, live AWS, physical devices, Play-installed pairing, and final listing and privacy declarations.\n'
                     writeFile file: 'release-evidence/internal-submit.json', text:
                             '{"result":"outcome-unavailable","reason":"verify-live-state-before-any-other-submission"}\n'
