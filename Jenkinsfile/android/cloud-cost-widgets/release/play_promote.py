@@ -84,7 +84,7 @@ def approval_text():
     return (
         f"Promote {PACKAGE_NAME}: " + "; ".join(parts) + f". Source {SOURCE_SHA}. Play's bundle catalog matched "
         "the digest in this build. Phone Production and every testing track stay unchanged. Play sends the commit "
-        "for review."
+        "for review, unless it asks for the changes to be sent from Play Console."
     )
 
 
