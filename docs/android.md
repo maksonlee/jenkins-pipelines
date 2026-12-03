@@ -164,7 +164,7 @@ listing keep it. Images of a type are replaced as a set on every release.
 | `android/gst-stream-wall/ci` | own Jenkinsfile: unit tests, debug lint and the shell debug APK in the gst image; one Gradle worker |
 | `android/termstay/ci` | own Jenkinsfile and image (Ubuntu 26.04 with the packages its DEVELOPMENT.md lists): the repository's setup script and `tool/build-android.ps1 -Abi x86_64`, with its own toolchains cached on the agent |
 | `android/veil-android/ci` | own Jenkinsfile and image (Android image plus Rust 1.98.0 with four Android targets): the documented full gate with one worker, strict dependency verification and in-process Kotlin |
-| `android/learn-chess/ci` | device runner's Python tests, `nativeAndroidCi`, traced evidence, emulator device suite, honors `[skip ci]` |
+| `android/learn-chess/ci` | device runner's Python tests, `nativeAndroidCi` (with the content validator's own tests), traced evidence, emulator device suite, honors `[skip ci]` |
 | `android/learn-chess/release` | core, lesson and content-validator tests, app unit tests, debug lint; alpha or internal; bundle and release notes only; signer checked against Vault; approval warns about a release in review |
 | `android/learn-go-board-game/{ci,release}` | core, lesson and content-validator tests, app unit tests, debug lint, debug APKs; release adds release lint, alpha or production (no staged rollout), bundle and release notes only (the listing is not published), approval warns about a release in review |
 | `android/cloud-cost-widgets/ci` | `nativeAndroidCi` for the phone and Wear OS apps; Kotlin compiled in-process |

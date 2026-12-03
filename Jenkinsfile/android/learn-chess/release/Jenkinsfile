@@ -7,7 +7,7 @@ androidRelease(
     // The app is signed with the shared upload key; the AAB signer must match its Vault certificate_sha256.
     verifyUploadCertificate: true,
     verifyTasks: [
-        ':core:chess:test', ':core:lesson:test', ':tools:content-validator:run',
+        ':core:chess:test', ':core:lesson:test', ':tools:content-validator:test', ':tools:content-validator:run',
         ':app:testDebugUnitTest', ':app:lintDebug'
     ],
     // alpha is Closed testing - Alpha, where the app is released; internal still holds 1.0.0.

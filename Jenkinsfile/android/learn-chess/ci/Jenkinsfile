@@ -12,7 +12,8 @@ androidCi(
     unitTestTasks: [
         'app': 'testDebugUnitTest',
         'core/chess': 'test',
-        'core/lesson': 'test'
+        'core/lesson': 'test',
+        'tools/content-validator': 'test'
     ],
     flatAppEvidence: true,
     trace: true,

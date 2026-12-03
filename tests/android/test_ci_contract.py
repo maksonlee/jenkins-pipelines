@@ -24,7 +24,7 @@ LEARN_CHESS = {
     "ANDROID_TEST_MODULES": "app",
     "LINT_MODULES": "app",
     "FLAT_APP_EVIDENCE": "true",
-    "UNIT_TEST_TASKS": "app:testDebugUnitTest core/chess:test core/lesson:test",
+    "UNIT_TEST_TASKS": "app:testDebugUnitTest core/chess:test core/lesson:test tools/content-validator:test",
 }
 CLOUD_COST_WIDGETS = {
     "DEBUG_APK_MODULES": "apps/aws apps/aws-wear",
@@ -235,6 +235,8 @@ chmod +x "$3/bin/python"
             self.add("app/build/test-results/testDebugUnitTest/TEST-app.xml", "junit/app/TEST-app.xml", "app tests"),
             self.add("core/chess/build/test-results/test/TEST-core.xml", "junit/core/chess/TEST-core.xml", "chess tests"),
             self.add("core/lesson/build/test-results/test/TEST-core.xml", "junit/core/lesson/TEST-core.xml", "lesson tests"),
+            self.add("tools/content-validator/build/test-results/test/TEST-schemas.xml",
+                     "junit/tools/content-validator/TEST-schemas.xml", "content validator tests"),
             self.add("app/build/reports/lint-results-debug.xml", "lint/lint-results-debug.xml", "app lint"),
             self.add("app/build/reports/lint-results-debug.html", "lint/lint-results-debug.html", "app lint HTML"),
             self.add("app/build/outputs/apk/debug/app-debug.apk", "apk/debug/app-debug.apk", "app apk"),
