@@ -65,8 +65,11 @@ its deploy files, and the device scripts) lists them:
 - The container gets no Gradle or SDK cache, no signing material and no Docker socket. It has network access,
   which `pip` needs.
 
-**`[skip ci]`.** With `honorSkipCi: true`, a GitHub push whose head commit message contains `[skip ci]` or
-`[ci skip]` ends as `NOT_BUILT`, as the GitHub Actions trigger used to skip it. Manual builds always run.
+**`[skip ci]`.** With `honorSkipCi: true`, a GitHub push ends as `NOT_BUILT` when every commit since the commit
+that the job's previous build checked out says `[skip ci]` or `[ci skip]` in its message. A push of code commits
+under a documentation commit is therefore still built. When the previous build recorded no commit, or the branch
+was rewritten so that its commit is no longer an ancestor, only the head commit's message counts. Manual builds
+always run.
 
 **Tracing and device tests (learn-chess).** With `trace: true`, the job also keeps the plain Gradle log, the Gradle
 version, the SDK platform list and before/after checkout state. It runs `summaryScript` from the repository, then

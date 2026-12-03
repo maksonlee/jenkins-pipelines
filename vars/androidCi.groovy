@@ -7,7 +7,7 @@
 // instrumentation APKs with SHA256SUMS under evidence/. See docs/android.md for the project contract.
 // With trace: true (learn-chess) it also keeps the plain Gradle log, run.json and summary.md, and with
 // deviceRunner it runs the project's device suite on a disposable emulator. With honorSkipCi, a GitHub push whose
-// head commit message contains [skip ci] or [ci skip] is recorded as NOT_BUILT, as GitHub Actions would skip it.
+// commits since the previous build all say [skip ci] or [ci skip] is recorded as NOT_BUILT.
 // With kotlinInProcess, Kotlin compiles inside the Gradle process instead of a separate Kotlin daemon, so a project
 // whose Gradle heap is large still fits the shared container memory limit.
 // With pythonSuites, the project's Python unittest suites run first, in the pinned Python image; a failing suite
@@ -58,11 +58,13 @@ def call(Map cfg) {
                                 returnStdout: true,
                                 script: libraryResource('android/ci/checkout-verify.sh')
                             ).trim()
-                            // Like GitHub Actions, a push whose head commit says [skip ci] or [ci skip] is not built.
+                            // A push is not built when every commit since the previous build says [skip ci] or
+                            // [ci skip], so code pushed under a documentation commit is still built.
                             if (config.honorSkipCi && !currentBuild.getBuildCauses('com.cloudbees.jenkins.GitHubPushCause').isEmpty()) {
-                                def message = sh(returnStdout: true, script: 'git log -1 --format=%B HEAD')
-                                if (message.contains('[skip ci]') || message.contains('[ci skip]')) {
-                                    env.NATIVE_ANDROID_SKIPPED = 'true'
+                                withEnv(["NATIVE_ANDROID_PREVIOUS_COMMIT=${androidCiPreviousCommit()}"]) {
+                                    if (sh(returnStatus: true, script: libraryResource('android/ci/skip-ci.sh')) == 0) {
+                                        env.NATIVE_ANDROID_SKIPPED = 'true'
+                                    }
                                 }
                             }
                         }
@@ -264,6 +266,24 @@ def androidCiConfig(Map cfg) {
         }
     }
     return config
+}
+
+// The commit that the latest earlier build of this job checked out, whether it built or skipped it; '' when no
+// earlier build recorded one, so that only the head commit counts for [skip ci].
+def androidCiPreviousCommit() {
+    try {
+        def build = currentBuild.previousBuild
+        while (build != null) {
+            def commit = build.buildVariables.NATIVE_ANDROID_SOURCE_COMMIT
+            if (commit) {
+                return commit
+            }
+            build = build.previousBuild
+        }
+    } catch (error) {
+        echo "androidCi: could not read the previous build's commit, so only the head commit counts for [skip ci]: ${error}"
+    }
+    return ''
 }
 
 def androidCiPythonTests(Map config) {

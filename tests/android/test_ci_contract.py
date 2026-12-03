@@ -13,10 +13,10 @@ ROOT = Path(__file__).resolve().parents[2]
 BASH = os.environ.get("BASH", "bash")
 STEP = (ROOT / "vars/androidCi.groovy").read_text(encoding="utf-8")
 SCRIPTS = ROOT / "resources/android/ci"
-COLLECT, BUILD, DEVICE, CHECKOUT, UNCHANGED, PYTHON = (
+COLLECT, BUILD, DEVICE, CHECKOUT, UNCHANGED, PYTHON, SKIP_CI = (
     (SCRIPTS / name).read_text(encoding="utf-8")
     for name in ("collect-evidence.sh", "gradle.sh", "device.sh", "checkout-verify.sh", "verify-unchanged.sh",
-                 "python-tests.sh")
+                 "python-tests.sh", "skip-ci.sh")
 )
 
 LEARN_CHESS = {
@@ -81,7 +81,7 @@ class AndroidCiContractTest(unittest.TestCase):
         self.assertEqual(check.returncode, 0, check.stderr.decode())
 
     def test_bash_syntax(self):
-        for script in (COLLECT, BUILD, DEVICE, CHECKOUT, UNCHANGED, PYTHON):
+        for script in (COLLECT, BUILD, DEVICE, CHECKOUT, UNCHANGED, PYTHON, SKIP_CI):
             result = subprocess.run([BASH, "-n"], input=script.encode(), capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr.decode())
 
@@ -100,6 +100,11 @@ class AndroidCiContractTest(unittest.TestCase):
     def test_skip_ci_applies_only_to_opted_in_push_builds(self):
         self.assertIn("honorSkipCi         : cfg.honorSkipCi == true", STEP)
         self.assertIn("config.honorSkipCi && !currentBuild.getBuildCauses('com.cloudbees.jenkins.GitHubPushCause').isEmpty()", STEP)
+        self.assertIn('withEnv(["NATIVE_ANDROID_PREVIOUS_COMMIT=${androidCiPreviousCommit()}"])', STEP)
+        self.assertIn("if (sh(returnStatus: true, script: libraryResource('android/ci/skip-ci.sh')) == 0) {", STEP)
+        # The previous commit comes from the variable that every build sets right after its checkout.
+        self.assertIn("build.buildVariables.NATIVE_ANDROID_SOURCE_COMMIT", STEP)
+        self.assertIn("env.NATIVE_ANDROID_SOURCE_COMMIT = sh(", STEP)
         for stage in ("stage('Build and check debug')", "stage('Collect build evidence')"):
             when = STEP[STEP.index(stage):].split("steps {", 1)[0]
             self.assertIn("env.NATIVE_ANDROID_SKIPPED != 'true'", when)
@@ -294,6 +299,33 @@ chmod +x "$3/bin/python"
         })
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assert_evidence(expected)
+
+    def skip_ci(self, previous):
+        result = self.run_bash(SKIP_CI, self.source, {"PREVIOUS_COMMIT": previous})
+        self.assertIn(result.returncode, (0, 1), result.stderr.decode())
+        return result.returncode == 0
+
+    def test_skip_ci_skips_only_when_every_commit_since_the_previous_build_says_so(self):
+        self.git("init", "--quiet", "-b", "main")
+        self.git("commit", "--quiet", "--allow-empty", "-m", "Built earlier")
+        built = self.git("rev-parse", "HEAD")
+        self.git("commit", "--quiet", "--allow-empty", "-m", "Change the app")
+        code = self.git("rev-parse", "HEAD")
+        self.git("commit", "--quiet", "--allow-empty", "-m", "Record the run [skip ci]")
+        self.git("commit", "--quiet", "--allow-empty", "-m", "Fix a typo\n\nOnly documentation. [ci skip]")
+        tip = self.git("rev-parse", "HEAD")
+
+        # Code under documentation commits is built; documentation alone is skipped.
+        self.assertFalse(self.skip_ci(built))
+        self.assertTrue(self.skip_ci(code))
+        # Without a usable previous commit, only HEAD counts, as before.
+        for previous in ("", tip, "not-a-commit", "0" * 40):
+            self.assertTrue(self.skip_ci(previous), previous)
+        self.git("checkout", "--quiet", "--orphan", "rewritten")
+        self.git("commit", "--quiet", "--allow-empty", "-m", "Rewritten [skip ci]")
+        self.assertTrue(self.skip_ci(code))
+        self.git("commit", "--quiet", "--allow-empty", "-m", "Rewritten code")
+        self.assertFalse(self.skip_ci(""))
 
     def test_checkout_requires_clean_fetched_branch_tip(self):
         self.git("init", "--quiet", "-b", "master")
