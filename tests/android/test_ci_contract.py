@@ -125,7 +125,7 @@ class AndroidCiContractTest(unittest.TestCase):
         for check in (r"/^[A-Za-z0-9_][A-Za-z0-9_.\/-]*\.txt$/", r"/^[A-Za-z0-9_][A-Za-z0-9_-]*$/", r"/^[A-Za-z0-9_.*\/-]+$/"):
             self.assertIn(check, STEP)
         jobs = {p.parent.parent.name: p.read_text(encoding="utf-8") for p in ROOT.glob("Jenkinsfile/android/*/ci/Jenkinsfile")}
-        self.assertEqual(sorted(name for name, text in jobs.items() if "pythonSuites" in text), ["taiwandrive"])
+        self.assertEqual(sorted(name for name, text in jobs.items() if "pythonSuites" in text), ["learn-chess", "taiwandrive"])
 
     def fake_python_container(self, failing=""):
         """A docker that runs the in-container script here, with the tools it calls replaced by recorders."""

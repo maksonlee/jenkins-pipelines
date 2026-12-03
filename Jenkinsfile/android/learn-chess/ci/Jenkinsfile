@@ -1,6 +1,7 @@
 @Library('jenkins-shared-lib') _
 
-// Debug CI for maksonlee/learn-chess main: nativeAndroidCi, traced evidence and the emulator device suite.
+// Debug CI for maksonlee/learn-chess main: the device runner's own Python tests, nativeAndroidCi, traced evidence
+// and the emulator device suite.
 androidCi(
     repo: 'learn-chess',
     gradleTasks: ['nativeAndroidCi'],
@@ -17,6 +18,9 @@ androidCi(
     trace: true,
     summaryScript: 'tools/native-android-ci/summarize_build.py',
     deviceRunner: 'tools/native-android-ci/run_device.py',
+    pythonSuites: [
+        'native-android-ci': ['discover', '-s', 'tools/native-android-ci', '-v']   // the device runner and build summary
+    ],
     timeoutMinutes: 120,
     // Documentation-only commits use [skip ci], which the previous GitHub Actions trigger honored.
     honorSkipCi: true
