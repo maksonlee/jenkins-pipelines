@@ -395,11 +395,14 @@ async function walkLearner(url, release, expectedScript, scoreDigest) {
 
     assert((await page.goto(url, { waitUntil: 'domcontentloaded' }))?.ok(), 'Public page did not load.')
     await verifyWorker()
-    await page.getByTestId('start-daily').click()
-    await page.waitForURL((location) => location.hash.startsWith('#setup/'))
     await observeFirstDemo(page)
-    await page.getByTestId('choose-simulator').click()
-    await page.waitForURL((location) => !location.hash.startsWith('#setup/'))
+    await page.getByTestId('start-daily').click()
+    // Releases up to 809b9a7136b932f5f78c ask how to play first. Later ones start on computer keys.
+    await page.waitForURL((location) => location.hash !== '' && location.hash !== '#today')
+    if (new URL(page.url()).hash.startsWith('#setup/')) {
+      await page.getByTestId('choose-simulator').click()
+      await page.waitForURL((location) => !location.hash.startsWith('#setup/'))
+    }
     const legacy = matchesRelease(release, legacyRelease)
     assert.equal(
       new URL(page.url()).hash,
