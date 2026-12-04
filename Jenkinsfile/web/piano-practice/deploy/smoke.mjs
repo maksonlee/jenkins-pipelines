@@ -150,14 +150,24 @@ async function assertFirstDemo(page) {
   )
 }
 
+// Releases before guided-run-v1 end the F01 turn after its two presses. Later ones repeat the phrase
+// into an eight-bar run of 32.
+const firstTurnPresses = [2, 32]
+
 async function playFirstLesson(page, allowLegacyKey = false) {
-  const pitch = (action) =>
-    page.locator(
-      `[data-testid="learn-shell"][data-task="${firstTask}"] [data-pitch="62"][data-action="${action}"]`,
-    )
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  const shell = `[data-testid="learn-shell"][data-task="${firstTask}"]`
+  const pitch = (action) => page.locator(`${shell} [data-pitch="62"][data-action="${action}"]`)
+  let presses = 0
+  for (; presses <= Math.max(...firstTurnPresses); presses += 1) {
+    // Wait for the next press cue, or for the turn to end.
+    const next = await page.waitForFunction((selector) => {
+      const element = document.querySelector(selector)
+      if (element?.getAttribute('data-stage') !== 'playing') return 'done'
+      const cue = element.querySelector('[data-pitch="62"][data-action="press"]')
+      return cue?.getClientRects().length ? 'press' : false
+    }, shell)
+    if ((await next.jsonValue()) === 'done') break
     const keycap = pitch('press')
-    await keycap.waitFor({ state: 'visible' })
     const shortcuts = await keycap.getAttribute('aria-keyshortcuts')
     const key = shortcuts === null && allowLegacyKey ? 'x' : shortcuts?.trim().split(/\s+/, 1)[0]?.toLowerCase()
     assert(key && /^[a-z;]$/.test(key), 'The F01 D4 key has no playable typing shortcut.')
@@ -166,6 +176,8 @@ async function playFirstLesson(page, allowLegacyKey = false) {
     assert.equal(await page.getByTestId('learn-shell').getAttribute('data-stage'), 'playing')
     await page.keyboard.up(key)
   }
+  assert(firstTurnPresses.includes(presses), `The F01 turn ended after ${presses} presses.`)
+  return presses
 }
 
 async function reloadSnapshot(page) {
@@ -297,18 +309,22 @@ async function assertDailyBackup(page, url, saved) {
   assert.notEqual(played.roundId, models[0].roundId)
   const { result } = played
   assert(result?.passed && !result.interrupted && result.mode === 'guided', 'F01 learner turn did not pass.')
-  assert.equal(result.targetCount, 2)
-  assert.equal(result.matchedCount, 2)
+  // An eight-bar run is marked, so it is read against the run and not the two-press phrase.
+  assert([undefined, 'guided-run-v1'].includes(played.guidedRun), 'Unknown F01 run marker.')
+  const presses = played.guidedRun ? 32 : 2
+  assert.equal(result.targetCount, presses)
+  assert.equal(result.matchedCount, presses)
   assert.equal(result.extraCount, 0)
-  assert.equal(result.matches.length, 2)
-  assert.equal(new Set(result.matches.map(({ inputEventId }) => inputEventId)).size, 2)
+  assert.equal(result.matches.length, presses)
+  assert.equal(new Set(result.matches.map(({ inputEventId }) => inputEventId)).size, presses)
   assert(
     result.matches.every(
       ({ inputEventId, releasedAtMs }) =>
         Number.isFinite(releasedAtMs) && !result.uncreditedInputEventIds.includes(inputEventId),
     ),
-    'F01 requires two fresh, credited attacks and their real releases.',
+    'F01 requires fresh, credited attacks and their real releases.',
   )
+  return presses
 }
 
 async function walkDaily(page, context, url, automaticExamples, verifyWorker) {
@@ -337,7 +353,7 @@ async function walkDaily(page, context, url, automaticExamples, verifyWorker) {
   if (automaticExamples) await turn(firstTask).waitFor({ state: 'visible' })
   else await advanceTo(firstTask)
   await assertFirstDemo(page)
-  await playFirstLesson(page, automaticExamples)
+  const played = await playFirstLesson(page, automaticExamples)
   if (automaticExamples) await turn(nextTask).waitFor({ state: 'visible' })
   else await advanceTo(nextTask)
   const saved = await snapshot()
@@ -355,12 +371,14 @@ async function walkDaily(page, context, url, automaticExamples, verifyWorker) {
   await page.getByTestId('daily-resume').click()
   await turn(nextTask).waitFor({ state: 'visible' })
   assert.deepEqual(await snapshot(), saved, 'Resuming moved the F02 cursor before learner input.')
-  await assertDailyBackup(page, url, saved)
+  const savedPresses = await assertDailyBackup(page, url, saved)
+  assert.equal(savedPresses, played, 'The saved F01 turn does not match the presses played.')
   return {
     learnerFlow: 'daily',
     exampleStart: automaticExamples ? 'automatic' : 'learner-ready',
     offlineSessionResumed: true,
     f01LearnerRounds: 1,
+    f01Presses: played,
   }
 }
 
