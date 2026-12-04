@@ -34,6 +34,9 @@ const mediaTypes = {
   '.woff2': 'font/woff2',
 }
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
+// The origin's Nginx location for one-year immutable caching. The local fixture serves the same
+// rule, so an asset the origin would not cache fails verify-only instead of activation.
+const originImmutable = /^\/assets\/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/
 
 async function serveFixture(root, files) {
   const server = createServer(async (request, response) => {
@@ -48,7 +51,7 @@ async function serveFixture(root, files) {
       response
         .writeHead(200, {
           'Content-Type': mediaTypes[extname(file)] ?? 'application/octet-stream',
-          'Cache-Control': file.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+          'Cache-Control': originImmutable.test(path) ? 'public, max-age=31536000, immutable' : 'no-cache',
         })
         .end(content)
     } catch {
