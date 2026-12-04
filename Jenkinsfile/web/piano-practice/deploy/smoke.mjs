@@ -319,18 +319,24 @@ async function walkDaily(page, context, url, automaticExamples, verifyWorker) {
       cursor: Number(shell.dataset.cursor),
       round: shell.querySelector('[data-testid="learn-shell"]')?.dataset.round,
     }))
-  const startExample = (task) =>
-    page
-      .locator(`[data-testid="learn-shell"][data-round-target="${task}"][data-stage="find"]`)
-      .getByTestId('daily-resume')
-      .click()
+  // Later builds wait for the learner before each example, before each turn and after each result.
+  // The resume button shows only while Today waits, so pressing it never stops an example or turn.
+  const advanceTo = async (task) => {
+    const resume = page.getByTestId('daily-shell').getByTestId('daily-resume')
+    const deadline = performance.now() + timeout
+    while (!(await turn(task).isVisible())) {
+      assert(performance.now() < deadline, `Today did not reach the ${task} turn.`)
+      if ((await resume.isVisible()) && (await resume.isEnabled())) await resume.click()
+      else await page.waitForTimeout(100)
+    }
+  }
 
-  if (!automaticExamples) await startExample(firstTask)
-  await turn(firstTask).waitFor({ state: 'visible' })
+  if (automaticExamples) await turn(firstTask).waitFor({ state: 'visible' })
+  else await advanceTo(firstTask)
   await assertFirstDemo(page)
   await playFirstLesson(page, automaticExamples)
-  if (!automaticExamples) await startExample(nextTask)
-  await turn(nextTask).waitFor({ state: 'visible' })
+  if (automaticExamples) await turn(nextTask).waitFor({ state: 'visible' })
+  else await advanceTo(nextTask)
   const saved = await snapshot()
   assert(
     saved.session && saved.round && Number.isInteger(saved.cursor) && saved.cursor >= 2,
