@@ -1,0 +1,185 @@
+# Native Android jobs
+
+## `androidCi`: `android/<repo>/ci`
+
+```groovy
+@Library('jenkins-shared-lib') _
+
+androidCi(
+    repo: 'beepbeep',
+    branch: 'master',                                   // default main
+    gradleTasks: [':app:testDebugUnitTest', ':app:lintDebug', ':app:assembleDebug', ':app:assembleDebugAndroidTest'],
+    debugApkModules: ['app'],
+    androidTestModules: ['app'],
+    lintModules: ['app'],
+    unitTestTasks: ['app': 'testDebugUnitTest']
+)
+```
+
+**Build.** The job checks out the tip of the branch and verifies that the checkout is that fetched tip and clean.
+It then runs `./gradlew <gradleTasks> --continue --console=plain --no-daemon` in `buildImages.android()`:
+
+- The image runs with the shared container limits, the Gradle cache, and the worker's Android SDK mounted read-only
+  from `/home/administrator/jenkins/android-cache`.
+- `--max-workers` is added only when `maxWorkers` is set; otherwise the project's `gradle.properties` decides.
+- `kotlinInProcess: true` adds `-Pkotlin.compiler.execution.strategy=in-process`. Kotlin then compiles inside the
+  Gradle process, without a separate Kotlin daemon that inherits the Gradle heap, so a project with a large Gradle
+  heap stays within the container's 6 GB limit. The project's own settings are unchanged.
+- Android user home is a writable directory in the workspace, with the worker's `debug.keystore` mounted
+  read-only.
+- No release signing material, Play credentials or Artifactory upload is involved.
+
+Projects use AGP's standard debug signing config and output paths. A project with a root aggregate task can list
+only that task, for example `nativeAndroidCi`; learn-chess and cloud-cost-widgets do.
+
+**Evidence.** Each listed output is copied into `evidence/` and archived:
+
+- `junit/<module>/` from `<module>/build/test-results/<task>/*.xml`, for each `unitTestTasks` entry.
+- `lint/<module>/` from `<module>/build/reports/lint-results-debug.{xml,html,sarif,txt}`; the XML report is required.
+- `apk/debug/<module>/` from `<module>/build/outputs/apk/debug/*.apk`.
+- `apk/androidTest/<module>/` from `<module>/build/outputs/apk/androidTest/debug/*.apk`.
+
+`flatAppEvidence: true` drops the `<module>/` level. `SHA256SUMS` lists every APK; run `sha256sum --check SHA256SUMS`
+inside the downloaded evidence. `source-commit.txt` and `build.txt` record the commit, image and Gradle exit. A
+build fails when Gradle succeeds without every configured output. A failed build still archives what it produced.
+
+**Python suites.** A project with Python beside its app (taiwandrive: the data pipeline, the upload server with
+its deploy files, and the device scripts; learn-chess: its device runner and build summary) lists them:
+
+```groovy
+    pythonRequirements: ['pipeline/requirements.txt', 'server/requirements.txt'],
+    pythonSuites: [
+        'pipeline': ['discover', '-s', 'pipeline', '-p', 'test_*.py'],                 // python -m unittest <arguments>
+        'scripts': ['scripts.test_runtime_fixture', 'scripts.test_verify_indoor_devices']
+    ]
+```
+
+- The stage runs before the Gradle tasks, in `buildImages.python()`. The checkout is mounted read-only, the
+  requirements go into a virtual environment inside the container, and each suite runs from the repository root
+  as `python -m unittest <arguments>`.
+- The suites run as a named unprivileged user with the worker's user and group IDs: some tests ask for their
+  user's name, and some of the tools they test refuse to run as root.
+- Every suite runs. `evidence/python/<name>.log` keeps each one's output; the console shows its last lines, or the
+  last 80 of a failing one.
+- A failing suite fails the build. The Gradle tasks still run and leave their evidence.
+- The container gets no Gradle or SDK cache, no signing material and no Docker socket. It has network access,
+  which `pip` needs.
+
+**`[skip ci]`.** With `honorSkipCi: true`, a GitHub push ends as `NOT_BUILT` when every commit since the commit
+that the job's previous build checked out says `[skip ci]` or `[ci skip]` in its message. A push of code commits
+under a documentation commit is therefore still built. When the previous build recorded no commit, or the branch
+was rewritten so that its commit is no longer an ancestor, only the head commit's message counts. Manual builds
+always run.
+
+**Tracing and device tests (learn-chess).** With `trace: true`, the job also keeps the plain Gradle log, the Gradle
+version, the SDK platform list and before/after checkout state. It runs `summaryScript` from the repository, then
+writes `run.json` and `summary.md` and archives everything as `ci-evidence.tar.gz`.
+
+`deviceRunner` adds a device stage, which:
+
+- checks the APK hashes;
+- creates one disposable Android 34 AOSP Pixel 2 emulator, `<repo>-ci-<build>`, on the owner's Windows PC with
+  `win-emulator` (`~/.local/bin` on the agent; the owner's decision of 2026-12-07). It renders on the PC's GPU, and
+  this host reaches it through an SSH tunnel as `127.0.0.1:<port>` on its own ADB server. An AVD of that pattern
+  that a killed build left on the PC is removed first;
+- falls back to the same emulator on this host's KVM, with a private ADB server and per-build Android data, when the
+  PC cannot provide a booted one: `win-emulator` is missing, the PC is off or nobody is signed in, or the emulator
+  does not boot. Tests that fail on the PC are not run again on this host;
+- runs the repository's runner with both APKs, the emulator's serial and its AVD name;
+- removes the emulator and its data afterwards.
+
+`device/emulator-host.txt` and the `deviceEmulator` field of `run.json` record `windows-pc` or `local-kvm`. The
+runner must accept a `127.0.0.1:<port>` serial; learn-chess's runner identifies the AVD by its
+`ro.boot.qemu.avd_name`, because the tunnel does not carry the emulator console.
+
+The PC needs `system-images;android-34;default;x86_64` in its SDK (`D:\Android\Sdk`). For the fallback the worker
+needs host Python 3, Java for `avdmanager`, the emulator and platform tools, and the same image in its SDK. The
+device stage reports `skipped` when the APKs or the runner are missing, or when the PC has no emulator and this host
+lacks the image or KVM.
+
+## `androidRelease`: `android/<repo>/release`
+
+```groovy
+@Library('jenkins-shared-lib') _
+
+androidRelease(
+    repo: 'taiwandrive',
+    packageName: 'com.maksonlee.taiwandrive',
+    verifyUploadCertificate: true,                      // the signer must equal Vault certificate_sha256
+    verifyTasks: [':engine:test', ':pack:test', ':app:testDebugUnitTest', ':app:lintDebug'],  // default app unit tests + debug lint
+    tracks: ['alpha', 'internal'],                      // PLAY_TRACK choices, first is the default; default ['internal']
+    releaseStatuses: ['draft', 'completed'],            // default ['completed', 'draft']
+    forbiddenPaths: ['app/src/main/assets/offline_pack.zip'],
+    forbiddenAabEntry: 'offline_pack\\.zip$'
+)
+```
+
+Parameters are `GIT_REF`, `PUBLISH_TO_PLAY` (default false), `PLAY_TRACK` and `PLAY_RELEASE_STATUS`. The stages run in
+this order:
+
+1. **Resolve.** `GIT_REF` must be the branch or a full commit SHA contained in `origin/<branch>`. The checkout must be
+   clean and must not contain any `forbiddenPaths`. This is checked before any signing material is read.
+2. **Release notes.** Every locale under `<module>/src/main/play/release-notes/` needs a non-empty `<track>.txt` or
+   `default.txt`.
+3. **Build.** `gradleRelease(':<module>:bundleRelease', extraArgs: verifyTasks)`. Signing comes from Vault
+   `secret/jenkins/mobile/shared/upload-key` (`upload_jks_b64`, `store_password`, `key_password`, `key_alias`), the upload key all
+   native apps share, through the `SIGNING_*` environment variables. An app registered in Play with its own key sets
+   `keystoreVaultPath`. `passSigningProperties: true` would also pass them as
+   `-Psigning.*` Gradle properties, which put the passwords on the Gradle command line; no project uses it.
+4. **Verify.** On the agent (`androidBundle.verify`, which the veil-android and termstay release jobs also call):
+   - the AAB must be the only bundle in its directory, and bundletool 1.18.3 (checked against its pinned SHA-256)
+     validates it;
+   - the manifest package must equal `packageName`, and its versionCode and versionName are recorded in
+     `release-manifest.txt`;
+   - strict `jarsigner -verify` must pass with no unsigned entries;
+   - the signer certificate SHA-256 is recorded as `signerSha256` and shown in the approval input. With
+     `verifyUploadCertificate: true` it must also equal Vault `certificate_sha256`. Without it, Google Play checks
+     the upload key when the AAB is uploaded. Fingerprints are never written to this public repository;
+   - no entry may match `forbiddenAabEntry`.
+
+   The AAB, its `.sha256`, the signature report, the manifest summary and the bundletool output are archived and
+   fingerprinted.
+5. **Approve** (only with `PUBLISH_TO_PLAY`). The input names the package, version, commit, AAB SHA-256, signer, track and
+   status. It times out after 60 minutes.
+6. **Publish.** The verified AAB is checked against its recorded SHA-256 and staged alone in
+   `<module>/build/outputs/play-publication`. Then the `playUpload` step reads
+   `secret/jenkins/mobile/shared/play-service` and runs the shared Play tools in `resources/play`, the same step
+   the Flutter releases and veil-android use:
+   - `play_version_preflight.py` refuses a version code that is not above every bundle already uploaded;
+   - `release_notes.py` takes each language's `<track>.txt`, or `default.txt`, from
+     `<module>/src/main/play/release-notes`;
+   - `play_upload.py` checks the bundle against the approved SHA-256 and, in one edit, uploads it, sets the track
+     release with those notes and the chosen status, and commits.
+
+   Gradle Play Publisher is no longer used for the upload (2026-11-25), so a project's `play {}` block does not
+   affect what the job sends. A project may keep the plugin for its own local use.
+
+`approvalNote` appends one fixed sentence to the approval message. `learn-go-board-game` uses it to warn that an
+upload replaces a release that is still in review, which the job cannot detect.
+
+With `publishListingsWithRelease: true` the same edit also carries the store listing from that commit: for every
+language under `<module>/src/main/play/listings`, the title and descriptions when the three text files exist and
+the images under `graphics/`, and the app details in `contact-email.txt`, `contact-phone.txt`,
+`contact-website.txt` and `default-language.txt` when present. Only the four apps that always published their
+listing keep it. Images of a type are replaced as a set on every release.
+
+## Projects
+
+| Job | Settings |
+| --- | --- |
+| `android/beepbeep/{ci,release}` | branch `master`; listing with release |
+| `android/bluetoothfinder/{ci,release}` | branch `2.x`; same as beepbeep |
+| `android/float-level/{ci,release}` | package `com.maksonlee.floatinglevel`; same as beepbeep |
+| `android/headshot-maker-android/{ci,release}` | package `com.maksonlee.headshotmaker`; same as beepbeep |
+| `android/taiwandrive/{ci,release}` | engine and pack JVM tests; CI also runs the pipeline, server and script Python suites; alpha/internal; no bundled offline pack; signer checked against Vault |
+| `android/gst-stream-wall/ci` | own Jenkinsfile: unit tests, debug lint and the shell debug APK in the gst image; one Gradle worker |
+| `android/termstay/ci` | own Jenkinsfile and image (Ubuntu 26.04 with the packages its DEVELOPMENT.md lists): the repository's setup script and `tool/build-android.ps1 -Abi x86_64`, with its own toolchains cached on the agent |
+| `android/veil-android/ci` | own Jenkinsfile and image (Android image plus Rust 1.98.0 with four Android targets and Clippy): the native crate's `cargo test` and `cargo clippy` with warnings denied, as the repository documents them, then the documented full gate with one worker, strict dependency verification and in-process Kotlin |
+| `android/learn-chess/ci` | device runner's Python tests, `nativeAndroidCi` (with the content validator's own tests), traced evidence, emulator device suite, honors `[skip ci]` |
+| `android/learn-chess/release` | core, lesson and content-validator tests, app unit tests, debug lint; alpha or internal; bundle and release notes only; signer checked against Vault; approval warns about a release in review |
+| `android/learn-go-board-game/{ci,release}` | core, lesson and content-validator tests, app unit tests, debug lint, debug APKs; release adds release lint, alpha or production (no staged rollout), bundle and release notes only (the listing is not published), approval warns about a release in review |
+| `android/cloud-cost-widgets/ci` | `nativeAndroidCi` for the phone and Wear OS apps; Kotlin compiled in-process |
+| `android/veil-android/release` | own Jenkinsfile: the release build is unsigned and takes `VERSION_CODE` on the command line. Release unit tests and release lint, then the bundle, each in its own JVM, with strict dependency verification (Gradle downloads what its cache lacks; every artifact must match its recorded SHA-256); `sign-aab.sh` signs outside Gradle with the shared upload key; `compare_bundle_entries.py` proves that only signature files were added; the repository's `scripts/verify-play-internal.py`, run with `python3 -I`, inspects the signed bytes. With `PUBLISH_TO_PLAY`, after the approval, the Flutter Play tools upload the bundle with `distribution/google-play/<locale>/release-notes-v<code>.txt` to alpha. Emulator flows and the phone check are not run |
+| `android/termstay/release` | own Jenkinsfile: runs the repository's `tool/build-android.ps1 -Release -OutputDirectory dist` in the CI image, verifies the bundle on the agent and, with `PUBLISH_TO_PLAY`, after the approval runs `-Publish -Bundle` on the same file. The script reads Vault itself, so the container gets the agent's Vault token, the `vault` binary and `termstay-cache/release.env` (the Vault address and two KV paths), a private file on the agent |
+| `android/gst-stream-wall/release` | own Jenkinsfile (Rust/GStreamer image, upload, promotion and listing modes) |
+| `android/cloud-cost-widgets/release` | own Jenkinsfile and Play tools (one form factor per internal release; alpha-status, internal-preflight, internal-submit and production-submit modes) |

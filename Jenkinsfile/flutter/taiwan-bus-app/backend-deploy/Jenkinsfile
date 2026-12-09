@@ -1,0 +1,152 @@
+@Library('jenkins-shared-lib') _
+
+// Manual deployment of the maksonlee/taiwan-bus-app backend to its home host.
+//
+// The repository's deploy/home-osm/deploy.sh is the only installer: it checks the proxy's edge contract, runs the
+// backend tests, uploads a stage, snapshots the live release, stops the services, applies migrations, restarts,
+// verifies and rolls back on failure. This job runs it from a clean checkout of a commit on main, after a manual
+// approval. verify-only runs the same edge check and tests and reports what is deployed, without touching the host.
+pipeline {
+    agent none
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        skipDefaultCheckout()
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+    }
+
+    parameters {
+        string(name: 'GIT_REF', defaultValue: 'main', trim: true,
+                description: 'main, or a full commit SHA already on main')
+        choice(name: 'MODE', choices: ['verify-only', 'deploy-production'],
+                description: 'Check and compare only, or run the deploy script after an approval')
+        string(name: 'EXISTING_TRAVEL_TIME_FAILURE_AT', defaultValue: '', trim: true,
+                description: 'Usually empty. To deploy while the weekly TDX travel-time sync has a diagnosed failure: ' +
+                        'its exact lastFinishedAt from /api/health/travel-time, e.g. 2026-11-29T19:24:32+08:00 ' +
+                        '(passed to deploy.sh as TAIWAN_BUS_EXISTING_TRAVEL_TIME_FAILURE_AT; see the repository\'s ' +
+                        'docs/SQL_DATABASE_OPERATIONS.md)')
+    }
+
+    environment {
+        DEPLOY_HOST = 'administrator@osm.maksonlee.com'
+        PROXY_HOST = 'administrator@proxy.maksonlee.com'
+        SITE = 'https://taipeiareabus.maksonlee.com'
+        DEPLOYED_PATHS = 'backend scripts migrations deploy/home-osm site requirements.txt constraints.txt data/taipei_new_taipei_boundary.geojson'
+    }
+
+    stages {
+        stage('Check') {
+            agent { label 'ssh-agent-with-docker' }
+            stages {
+                stage('Checkout') {
+                    steps {
+                        script {
+                            if (!(params.MODE in ['verify-only', 'deploy-production'])) {
+                                error('Choose a supported mode')
+                            }
+                            // Empty on the first build after this parameter was added, and whenever it isn't wanted.
+                            env.KNOWN_TRAVEL_TIME_FAILURE = (params.EXISTING_TRAVEL_TIME_FAILURE_AT ?: '').trim()
+                            if (env.KNOWN_TRAVEL_TIME_FAILURE &&
+                                    !(env.KNOWN_TRAVEL_TIME_FAILURE ==~ /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?[+-]\d{2}:\d{2}/)) {
+                                error('EXISTING_TRAVEL_TIME_FAILURE_AT must be an exact lastFinishedAt with its UTC offset')
+                            }
+                        }
+                        deleteDir()
+                        script {
+                            env.RELEASE_COMMIT = checkoutReleaseCommit(repo: 'taiwan-bus-app', gitRef: params.GIT_REF)
+                        }
+                    }
+                }
+
+                stage('Check the edge, run the tests and compare') {
+                    steps {
+                        timeout(time: 30, unit: 'MINUTES') {
+                            sh '''#!/bin/bash
+set -euo pipefail
+python3 -m venv venv
+venv/bin/python -m pip install --quiet --disable-pip-version-check -r source/requirements-dev.txt -c source/constraints.txt
+export PATH="$WORKSPACE/venv/bin:$PATH"
+# The repository reads the configuration of whatever fronts the proxy (nginx since 2026-11-28, HAProxy before) and
+# checks it; commits older than that day have no read-active-config.sh and fail here.
+source/deploy/home-proxy/read-active-config.sh "$PROXY_HOST" |
+  source/deploy/home-proxy/verify-active-config.sh - > /dev/null
+echo 'Edge contract: OK'
+(cd source && python -m unittest discover -s tests > ../backend-tests.log 2>&1) || { tail -60 backend-tests.log; exit 1; }
+grep -E '^(Ran [0-9]+ tests|OK)' backend-tests.log
+deployed=$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=12 "$DEPLOY_HOST" \\
+  'cat /opt/taiwan-bus-app/DEPLOYED_REVISION')
+[[ "$deployed" =~ ^[A-Za-z0-9._+-]{1,80}$ ]] || { echo 'Unexpected DEPLOYED_REVISION' >&2; exit 1; }
+printf '%s\\n' "$deployed" > deployed-revision.txt
+if [[ "$deployed" =~ ^[0-9a-f]{12}$ ]] && git -C source cat-file -e "$deployed^{commit}" 2>/dev/null; then
+  # shellcheck disable=SC2086
+  if git -C source diff --quiet "$deployed" "$RELEASE_COMMIT" -- $DEPLOYED_PATHS; then
+    difference='the deployed files are identical to this commit'
+  else
+    difference="deployed files changed: $(git -C source diff --name-only "$deployed" "$RELEASE_COMMIT" -- $DEPLOYED_PATHS | wc -l); new migrations: $(git -C source diff --name-only --diff-filter=A "$deployed" "$RELEASE_COMMIT" -- migrations | wc -l)"
+  fi
+else
+  difference='the deployed revision is not a commit of this repository, so the difference is unknown'
+fi
+printf '%s\\n' "$difference" > deploy-difference.txt
+echo "Commit $RELEASE_COMMIT; deployed revision: $deployed; $difference"
+'''
+                        }
+                        script {
+                            env.DEPLOYED_REVISION = readFile('deployed-revision.txt').trim()
+                            env.DEPLOY_DIFFERENCE = readFile('deploy-difference.txt').trim()
+                            if (!(env.DEPLOY_DIFFERENCE ==~ /[A-Za-z0-9 ,:;]{1,200}/)) {
+                                error('Unexpected comparison text')
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Approve the production deployment') {
+            when { expression { params.MODE == 'deploy-production' } }
+            steps {
+                timeout(time: 30, unit: 'MINUTES') {
+                    input message: "Deploy the taiwan-bus-app backend from commit ${env.RELEASE_COMMIT} to ${env.DEPLOY_HOST} " +
+                            "(now ${env.DEPLOYED_REVISION}; ${env.DEPLOY_DIFFERENCE})? The deploy script stops the backend for " +
+                            'about a minute, applies new migrations and rolls back by itself on a failed check.' +
+                            (env.KNOWN_TRAVEL_TIME_FAILURE ? " Travel-time health may stay at the diagnosed sync failure that " +
+                                    "finished at ${env.KNOWN_TRAVEL_TIME_FAILURE}, unchanged; any other change still rolls back." : '')
+                }
+            }
+        }
+
+        stage('Deploy and check') {
+            agent { label 'ssh-agent-with-docker' }
+            when { beforeAgent true; expression { params.MODE == 'deploy-production' } }
+            steps {
+                timeout(time: 45, unit: 'MINUTES') {
+                    sh '''#!/bin/bash
+set -euo pipefail
+export PATH="$WORKSPACE/venv/bin:$PATH"
+export TAIWAN_BUS_DEPLOY_HOST="$DEPLOY_HOST" TAIWAN_BUS_PROXY_HOST="$PROXY_HOST"
+export TAIWAN_BUS_EXISTING_TRAVEL_TIME_FAILURE_AT="${KNOWN_TRAVEL_TIME_FAILURE:-}"
+test -z "$(git -C source status --porcelain)"
+source/deploy/home-osm/deploy.sh < /dev/null
+deployed=$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=12 "$DEPLOY_HOST" \\
+  'cat /opt/taiwan-bus-app/DEPLOYED_REVISION')
+echo "Deployed revision: $deployed"
+[[ "$deployed" == "${RELEASE_COMMIT:0:12}" ]]
+status=$(curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' "$SITE/")
+echo "$status $SITE/"
+[[ "$status" == 200 ]]
+'''
+                }
+            }
+        }
+    }
+
+    post {
+        cleanup {
+            node('ssh-agent-with-docker') {
+                cleanWs(deleteDirs: true, notFailBuild: true)
+            }
+        }
+    }
+}

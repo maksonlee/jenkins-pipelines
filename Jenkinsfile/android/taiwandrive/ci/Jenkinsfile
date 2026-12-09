@@ -1,0 +1,25 @@
+@Library('jenkins-shared-lib') _
+
+// Debug CI for maksonlee/taiwandrive main: the Python suites of the data pipeline, the upload server with the
+// deploy files, and the device scripts; then engine and pack JVM tests, app unit tests, debug lint and APKs.
+androidCi(
+    repo: 'taiwandrive',
+    gradleTasks: [
+        ':engine:test', ':pack:test', ':app:testDebugUnitTest', ':app:lintDebug',
+        ':app:assembleDebug', ':app:assembleDebugAndroidTest'
+    ],
+    debugApkModules: ['app'],
+    androidTestModules: ['app'],
+    lintModules: ['app'],
+    unitTestTasks: [
+        'engine': 'test',
+        'pack': 'test',
+        'app': 'testDebugUnitTest'
+    ],
+    pythonRequirements: ['pipeline/requirements.txt', 'server/requirements.txt'],
+    pythonSuites: [
+        'pipeline': ['discover', '-s', 'pipeline', '-p', 'test_*.py'],
+        'server': ['discover', '-s', 'server', '-p', 'test_*.py'],
+        'scripts': ['scripts.test_runtime_fixture', 'scripts.test_verify_indoor_devices', 'scripts.test_verify_update_recovery']
+    ]
+)

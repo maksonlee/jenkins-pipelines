@@ -1,0 +1,103 @@
+@Library('jenkins-shared-lib') _
+
+// CI for maksonlee/veil-android main: the native crate's tests and Clippy, then the repository's documented full gate
+// (checks, debug lint, the debug, unsigned release and instrumentation APKs) with one Gradle worker, strict
+// dependency verification and in-process Kotlin. The image adds the exact Rust toolchain the Gradle build requires,
+// with Clippy; `cargo fetch` fills the cargo cache first because the build itself compiles the native crate with
+// `--locked --offline`, and the Gradle gate only builds that crate, so its tests and Clippy run separately with the
+// commands the repository documents. No signing material and no Play credentials are read: the project signs
+// outside Gradle.
+pipeline {
+    agent { label 'ssh-agent-with-docker' }
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        skipDefaultCheckout()
+        timeout(time: 120, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '30', artifactNumToKeepStr: '10'))
+    }
+
+    triggers {
+        githubPush()
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                deleteDir()
+                dir('pipeline-source') {
+                    checkout scm
+                }
+                dir('source') {
+                    git branch: 'main', credentialsId: 'vault-github-ssh',
+                            url: 'git@github.com:maksonlee/veil-android.git'
+                    sh '''#!/bin/bash
+set -euo pipefail
+echo "veil-android main: $(git rev-parse HEAD)"
+install -d /home/administrator/jenkins/android-cache/rust/veil-android/cargo
+'''
+                }
+            }
+        }
+
+        stage('Full gate') {
+            steps {
+                script {
+                    def image = sh(returnStdout: true,
+                            script: 'docker build --quiet pipeline-source/Jenkinsfile/android/veil-android/ci').trim()
+                    def cacheRoot = '/home/administrator/jenkins/android-cache'
+                    def insideArgs = [
+                            "-v ${cacheRoot}/rust/veil-android/cargo:/home/ubuntu/.cargo",
+                            "-v ${cacheRoot}/flutter-android-sdk:/home/ubuntu/Android:ro",
+                            '-e HOME=/home/ubuntu',
+                            '-e CARGO_HOME=/home/ubuntu/.cargo'
+                    ].join(' ')
+                    dir('source') {
+                        docker.image(image).inside(insideArgs) {
+                            sh '''#!/bin/bash
+set -euo pipefail
+cargo fetch --locked --manifest-path native/message-crypto/Cargo.toml
+cargo test --manifest-path native/message-crypto/Cargo.toml --workspace --locked --offline --jobs 1
+cargo clippy --manifest-path native/message-crypto/Cargo.toml --workspace --locked --offline --jobs 1 --all-targets \\
+  -- -D warnings
+'''
+                        }
+                        // One JVM per step: on a cold cache the whole gate in one Gradle process exhausts the
+                        // project's 512 MB Metaspace limit during lint, which is also why its own release
+                        // procedure runs its steps in separate JVMs.
+                        def common = ['--dependency-verification', 'strict',
+                                      '-Pkotlin.compiler.execution.strategy=in-process']
+                        [
+                            [':app:assembleDebug', [':app:assembleDebugAndroidTest']],
+                            [':app:lintDebug', []],
+                            [':app:check', []],
+                            [':app:assembleRelease', []]
+                        ].each { step ->
+                            gradleRelease(step[0], [
+                                    requiresSigning: false,
+                                    image: image,
+                                    insideArgs: insideArgs,
+                                    mountAndroidCache: false,
+                                    publishPlayListings: false,
+                                    maxWorkers: 1,
+                                    extraArgs: step[1] + common
+                            ])
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            junit testResults: 'source/app/build/test-results/**/*.xml', allowEmptyResults: true
+            archiveArtifacts artifacts: 'source/app/build/outputs/apk/**/*.apk,source/app/build/reports/lint-results-debug.*',
+                    allowEmptyArchive: true, fingerprint: true
+        }
+        cleanup {
+            cleanWs(deleteDirs: true, notFailBuild: true)
+        }
+    }
+}

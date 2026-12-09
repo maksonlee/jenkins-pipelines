@@ -1,0 +1,264 @@
+"""Offline tests for the shared Play tools: fake Play API, fake signing, synthetic bundles; no network."""
+
+import hashlib
+import importlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+TOOLS = ROOT / "resources/play"
+FLUTTER = ROOT / "resources/flutter"
+sys.path.insert(0, str(TOOLS))
+play_api = importlib.import_module("play_api")
+preflight = importlib.import_module("play_version_preflight")
+upload = importlib.import_module("play_upload")
+release_notes = importlib.import_module("release_notes")
+APP = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.example.app"
+UPLOAD = "https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/com.example.app"
+
+
+class FakePlay:
+    """Records every request and answers like the Play API for the calls the tools make."""
+
+    def __init__(self, bundles=(), uploaded_code=7):
+        self.calls = []
+        self.bundles = list(bundles)
+        self.uploaded_code = uploaded_code
+
+    def __call__(self, method, url, token=None, data=None, content_type="application/json", timeout=300):
+        self.calls.append((method, url.replace(APP, "APP").replace(UPLOAD, "UPLOAD"), data))
+        if url == play_api.TOKEN_URL:
+            return {"access_token": "token"}
+        if method == "POST" and url.endswith("/edits"):
+            return {"id": "edit-1"}
+        if method == "GET" and url.endswith("/bundles"):
+            return {"bundles": [{"versionCode": code} for code in self.bundles]}
+        if "/bundles?uploadType=media" in url:
+            return {"versionCode": self.uploaded_code}
+        return {}
+
+
+class PlayToolsTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.dir = Path(directory.name)
+        self.service = self.dir / "service.json"
+        self.service.write_text(json.dumps({"client_email": "ci@example.invalid", "private_key": "synthetic"}))
+        self.fake = FakePlay()
+        for patcher in (
+            mock.patch.object(play_api, "request_json", side_effect=lambda *a, **k: self.fake(*a, **k)),
+            mock.patch.object(play_api, "openssl_sign", return_value=b"signature"),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def methods(self):
+        return [(method, url) for method, url, _ in self.fake.calls]
+
+    def test_jwt_assertion_has_service_account_claims(self):
+        sign = mock.Mock(return_value=b"sig")
+        assertion = play_api.jwt_assertion({"client_email": "ci@example.invalid", "private_key": "k"}, now=100, sign=sign)
+        header, payload, signature = assertion.split(".")
+        decode = lambda part: json.loads(__import__("base64").urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        self.assertEqual(decode(header), {"alg": "RS256", "typ": "JWT"})
+        self.assertEqual(decode(payload)["iss"], "ci@example.invalid")
+        self.assertEqual(decode(payload)["exp"], 3700)
+        self.assertEqual(signature, "c2ln")
+        sign.assert_called_once()
+
+    def test_preflight_rejects_used_version_code_and_always_deletes_edit(self):
+        self.fake.bundles = [3, 5]
+        with self.assertRaisesRegex(SystemExit, "greater than 5"), mock.patch("sys.stdout", new_callable=io.StringIO):
+            preflight.main([str(self.service), "com.example.app", "1.0.0", "5"])
+        self.assertIn(("DELETE", "APP/edits/edit-1"), self.methods())
+
+        self.fake.calls.clear()
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            preflight.main([str(self.service), "com.example.app", "1.0.1", "6"])
+        self.assertIn("highest versionCode: 5", out.getvalue())
+        self.assertEqual(self.methods()[-1], ("DELETE", "APP/edits/edit-1"))
+
+    def release_inputs(self, notes=None, aab=b"release bundle"):
+        bundle = self.dir / "app-release.aab"
+        bundle.write_bytes(aab)
+        notes_path = self.dir / "notes.json"
+        notes_path.write_text(json.dumps(notes if notes is not None else {"zh-TW": " 說明 ", "en-US": "Notes"}), encoding="utf-8")
+        return bundle, notes_path
+
+    def run_upload(self, status="completed", fraction="", environ=None, notes=None, metadata_root=""):
+        bundle, notes_path = self.release_inputs(notes)
+        env = {"EXPECTED_AAB_SHA256": hashlib.sha256(bundle.read_bytes()).hexdigest(), "PLAY_METADATA_ROOT": metadata_root}
+        env.update(environ or {})
+        with mock.patch("sys.stdout", new_callable=io.StringIO):
+            upload.main([str(self.service), str(bundle), "com.example.app", "alpha", status, fraction, str(notes_path)], env)
+
+    def test_upload_uses_one_edit_and_commits_the_track_release(self):
+        self.run_upload()
+        self.assertEqual(self.methods(), [
+            ("POST", play_api.TOKEN_URL),
+            ("POST", "APP/edits"),
+            ("POST", "UPLOAD/edits/edit-1/bundles?uploadType=media"),
+            ("PUT", "APP/edits/edit-1/tracks/alpha"),
+            ("POST", "APP/edits/edit-1:commit"),
+        ])
+        track = self.fake.calls[3][2]
+        self.assertEqual(track, {"track": "alpha", "releases": [{
+            "versionCodes": ["7"], "status": "completed",
+            "releaseNotes": [{"language": "en-US", "text": "Notes"}, {"language": "zh-TW", "text": "說明"}],
+        }]})
+
+    def test_upload_refuses_a_bundle_other_than_the_approved_one_before_any_call(self):
+        with self.assertRaisesRegex(SystemExit, "approved for upload"):
+            self.run_upload(environ={"EXPECTED_AAB_SHA256": "0" * 64})
+        self.assertEqual(self.fake.calls, [])
+
+    def test_upload_checks_the_release_artifact_report(self):
+        bundle, _ = self.release_inputs()
+        report = self.dir / "report.json"
+        good = {"status": "passed", "source_commit": "c" * 40, "sha256": hashlib.sha256(bundle.read_bytes()).hexdigest(),
+                "package": "com.example.app", "version_name": "1.2.3", "version_code": 42}
+        env = {"RELEASE_ARTIFACT_REPORT": str(report), "PLAY_VERSION_NAME": "1.2.3", "PLAY_VERSION_CODE": "42"}
+        report.write_text(json.dumps(good))
+        with mock.patch("sys.stdout", new_callable=io.StringIO):
+            upload.verify_bundle(bundle.read_bytes(), "com.example.app", env, source_commit="c" * 40)
+        for key, value in (("status", "failed"), ("sha256", "0" * 64), ("version_code", 41), ("source_commit", "d" * 40)):
+            with self.subTest(key=key):
+                report.write_text(json.dumps({**good, key: value}))
+                with self.assertRaisesRegex(SystemExit, "no longer matches"):
+                    upload.verify_bundle(bundle.read_bytes(), "com.example.app", env, source_commit="c" * 40)
+
+    def test_release_notes_and_rollout_validation(self):
+        for notes, message in (({}, "required"), ({"en-US": "  "}, "Invalid"), ({"en-US": "x" * 501}, "exceed 500")):
+            with self.subTest(notes=notes), self.assertRaisesRegex(SystemExit, message):
+                self.run_upload(notes=notes)
+        self.assertEqual(self.fake.calls, [])
+        self.assertEqual(upload.track_release("7", "inProgress", "0.05", [])["userFraction"], 0.05)
+        for fraction in ("", "1", "0", "abc"):
+            with self.subTest(fraction=fraction), self.assertRaises(SystemExit):
+                upload.track_release("7", "inProgress", fraction, [])
+
+    def test_listing_sync_replaces_images_and_updates_text_in_the_same_edit(self):
+        root = self.dir / "play"
+        listing = root / "listings/en-US"
+        (listing / "graphics/phone-screenshots").mkdir(parents=True)
+        (listing / "graphics/icon").mkdir(parents=True)
+        for name, text in (("title.txt", "Title"), ("short-description.txt", "Short"), ("full-description.txt", "Full")):
+            (listing / name).write_text(text, encoding="utf-8")
+        (listing / "graphics/phone-screenshots/2.jpg").write_bytes(b"jpg")
+        (listing / "graphics/phone-screenshots/1.png").write_bytes(b"png")
+        (listing / "graphics/icon/notes.txt").write_text("ignored")
+        self.run_upload(metadata_root=str(root))
+        self.assertEqual(self.methods()[3:7], [
+            ("PUT", "APP/edits/edit-1/listings/en-US"),
+            ("DELETE", "APP/edits/edit-1/listings/en-US/phoneScreenshots"),
+            ("POST", "UPLOAD/edits/edit-1/listings/en-US/phoneScreenshots?uploadType=media"),
+            ("POST", "UPLOAD/edits/edit-1/listings/en-US/phoneScreenshots?uploadType=media"),
+        ])
+        self.assertEqual([call[2] for call in self.fake.calls[5:7]], [b"png", b"jpg"])
+
+        (listing / "title.txt").write_text("T" * 51, encoding="utf-8")
+        self.fake.calls.clear()
+        with self.assertRaisesRegex(SystemExit, "exceeds 50"):
+            self.run_upload(metadata_root=str(root))
+        self.assertNotIn(("POST", "APP/edits/edit-1:commit"), self.methods())
+
+    def test_app_details_are_sent_only_when_the_project_keeps_them(self):
+        root = self.dir / "play"
+        (root / "listings/en-US/graphics/icon").mkdir(parents=True)
+        (root / "listings/en-US/graphics/icon/1.png").write_bytes(b"png")
+        self.run_upload(metadata_root=str(root))
+        self.assertNotIn(("PATCH", "APP/edits/edit-1/details"), self.methods())
+        (root / "contact-email.txt").write_text("support@example.invalid\n", encoding="utf-8")
+        (root / "default-language.txt").write_text("en-US\n", encoding="utf-8")
+        self.fake.calls.clear()
+        self.run_upload(metadata_root=str(root))
+        details = [call for call in self.fake.calls if call[:2] == ("PATCH", "APP/edits/edit-1/details")]
+        self.assertEqual([call[2] for call in details], [{"contactEmail": "support@example.invalid", "defaultLanguage": "en-US"}])
+        self.assertLess(self.methods().index(("PATCH", "APP/edits/edit-1/details")),
+                        self.methods().index(("POST", "APP/edits/edit-1:commit")))
+        # Without a metadata root, as for a bundle-only release, nothing but the bundle and the track is sent.
+        self.fake.calls.clear()
+        self.run_upload()
+        self.assertFalse([m for m in self.methods() if "listings" in m[1] or "details" in m[1]])
+
+    def test_native_release_notes_use_the_track_file_then_the_default(self):
+        notes = self.dir / "release-notes"
+        (notes / "en-US").mkdir(parents=True)
+        (notes / "zh-TW").mkdir()
+        (notes / "en-US/default.txt").write_text("Default notes\n", encoding="utf-8")
+        (notes / "en-US/alpha.txt").write_text("Alpha notes\n", encoding="utf-8")
+        (notes / "zh-TW/default.txt").write_text("預設說明\n", encoding="utf-8")
+        (notes / "zh-TW/alpha.txt").write_text("  \n", encoding="utf-8")
+        self.assertEqual(release_notes.collect(notes, "alpha"), {"en-US": "Alpha notes", "zh-TW": "預設說明"})
+        self.assertEqual(release_notes.collect(notes, "internal"), {"en-US": "Default notes", "zh-TW": "預設說明"})
+        # What it writes is what the upload tool reads.
+        path = self.dir / "notes.json"
+        path.write_text(json.dumps(release_notes.collect(notes, "alpha"), ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(upload.load_release_notes(str(path)),
+                         [{"language": "en-US", "text": "Alpha notes"}, {"language": "zh-TW", "text": "預設說明"}])
+        (notes / "zh-TW/default.txt").write_text("", encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "Missing non-empty alpha.txt or default.txt"):
+            release_notes.collect(notes, "alpha")
+        (notes / "zh-TW/default.txt").write_text("長" * 501, encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "exceeds 500"):
+            release_notes.collect(notes, "alpha")
+        for bad in (self.dir / "missing", ):
+            with self.assertRaisesRegex(SystemExit, "Missing Google Play release notes"):
+                release_notes.collect(bad, "alpha")
+        with self.assertRaisesRegex(SystemExit, "Unexpected track"):
+            release_notes.collect(notes, "../alpha")
+
+
+class FlutterStepContractTest(unittest.TestCase):
+    STEPS = {name: (ROOT / f"vars/{name}.groovy").read_text(encoding="utf-8")
+             for name in ("flutterAndroid", "flutterCi", "flutterRelease", "playUpload")}
+
+    def test_scripts_exist_and_parse(self):
+        upload = self.STEPS["playUpload"]
+        written = upload[upload.index("['play_api.py'"):upload.index("].each { name ->\n        writeFile")]
+        self.assertIn('libraryResource("play/${name}")', upload)
+        for folder, directory, always in (("flutter", FLUTTER, set()),
+                                          ("play", TOOLS, set(re.findall(r"'([a-z_]+\.py)'", written)))):
+            loaded = set(always)
+            for text in self.STEPS.values():
+                loaded |= set(re.findall(r"libraryResource\(['\"]%s/([^'\"$]+)['\"]\)" % folder, text))
+            self.assertEqual(loaded, {p.name for p in directory.iterdir() if p.suffix in (".sh", ".py")}, folder)
+        for script in list(TOOLS.glob("*.sh")) + list(FLUTTER.glob("*.sh")):
+            result = subprocess.run(["bash", "-n", str(script)], capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+
+    def test_ci_never_touches_signing_or_play(self):
+        ci = self.STEPS["flutterCi"]
+        for forbidden in ("prepareSigning", "playPublish", "PUBLISH_TO_PLAY", "appbundle-release", "input message"):
+            self.assertNotIn(forbidden, ci)
+        self.assertIn("githubPush()", ci)
+
+    def test_release_reads_play_credentials_only_after_approval(self):
+        release = self.STEPS["flutterRelease"]
+        self.assertGreater(release.index("flutterAndroid.playPublish("), release.index("input message:"))
+        helper = self.STEPS["flutterAndroid"]
+        # The service account is read in playUpload only, which the helper calls from playPublish alone.
+        for gone in ("play-service", "withVault([vaultSecrets: [[\n        path: env.PLAY", "json_b64"):
+            self.assertNotIn(gone, helper)
+        self.assertEqual(helper.count("playUpload("), 1)
+        self.assertIn("playUpload(", helper[helper.index("def playPublish(Map release)"):])
+        self.assertEqual(self.STEPS["playUpload"].count("secret/jenkins/mobile/shared/play-service"), 1)
+        self.assertNotIn("PLAY_REQUIRE_PRODUCTION_APPROVAL", release)
+        # A job's first build exports no parameter environment variables, so the upload gets them as arguments.
+        for argument in ("track: params.PLAY_TRACK", "releaseStatus: params.PLAY_RELEASE_STATUS",
+                         "rolloutFraction: params.PLAY_ROLLOUT_FRACTION", "expectedSha256: env.RELEASE_AAB_SHA256"):
+            self.assertIn(argument, release)
+        self.assertNotIn("githubPush", release)
+
+
+if __name__ == "__main__":
+    unittest.main()

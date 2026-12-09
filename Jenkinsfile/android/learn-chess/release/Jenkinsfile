@@ -1,0 +1,18 @@
+@Library('jenkins-shared-lib') _
+
+// Google Play release for maksonlee/learn-chess (com.maksonlee.learnchess).
+androidRelease(
+    repo: 'learn-chess',
+    packageName: 'com.maksonlee.learnchess',
+    // The app is signed with the shared upload key; the AAB signer must match its Vault certificate_sha256.
+    verifyUploadCertificate: true,
+    verifyTasks: [
+        ':core:chess:test', ':core:lesson:test', ':tools:content-validator:test', ':tools:content-validator:run',
+        ':app:testDebugUnitTest', ':app:lintDebug'
+    ],
+    // alpha is Closed testing - Alpha, where the app is released; internal still holds 1.0.0.
+    tracks: ['alpha', 'internal'],
+    releaseStatuses: ['completed', 'draft'],
+    approvalNote: 'Check the Play Console first: an upload replaces a release that is still in review, ' +
+        'and this job cannot detect or refuse that.'
+)

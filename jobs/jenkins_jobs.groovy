@@ -1,0 +1,111 @@
+// Job DSL definitions for the per-project Jenkins jobs, applied by admin/seed-jobs with ignoreExisting: true.
+//
+// Each entry creates the project folder and one Pipeline-from-SCM job per role. Every job loads
+// Jenkinsfile/<folder>/<role>/Jenkinsfile from this repository's main branch with a lightweight checkout; the
+// Jenkinsfile owns parameters, triggers, options and retention. The seed only creates missing folders and jobs and
+// never updates existing ones, because a Job DSL update replaces config.xml and would drop the Jenkinsfile's
+// parameters and triggers until the next build. Never declare the top-level folders (android, flutter, web, ...):
+// they hold folder-scoped credentials that a regenerated config would delete. Removing an entry never deletes a job.
+// See docs/jobs.md.
+
+def projects = [
+    [folder: 'android/beepbeep', roles: ['ci', 'release'], repo: 'beepbeep', type: 'android'],
+    [folder: 'android/bluetoothfinder', roles: ['ci', 'release'], repo: 'bluetoothfinder', type: 'android'],
+    [folder: 'android/float-level', roles: ['ci', 'release'], repo: 'float-level', type: 'android'],
+    [folder: 'android/headshot-maker-android', roles: ['ci', 'release'], repo: 'headshot-maker-android', type: 'android'],
+    [folder: 'android/taiwandrive', roles: ['ci', 'release'], repo: 'taiwandrive', type: 'android'],
+    [folder: 'android/gst-stream-wall', roles: ['ci', 'release'], repo: 'gst-stream-wall', type: 'android'],
+    [folder: 'android/learn-chess', roles: ['ci', 'release'], repo: 'learn-chess', type: 'android'],
+    [folder: 'android/learn-go-board-game', roles: ['ci', 'release'], repo: 'learn-go-board-game', type: 'android'],
+    [folder: 'android/cloud-cost-widgets', roles: ['ci', 'release'], repo: 'cloud-cost-widgets', type: 'android'],
+    [folder: 'android/veil-android', roles: ['ci', 'release'], repo: 'veil-android', type: 'android'],
+    [folder: 'android/termstay', roles: ['ci', 'release'], repo: 'termstay', type: 'android'],
+    [folder: 'flutter/taiwan-bus-app', roles: ['ci', 'release'], repo: 'taiwan-bus-app', type: 'flutter'],
+    [folder: 'flutter/share-notes', roles: ['ci', 'release'], repo: 'share-notes', type: 'flutter'],
+    [folder: 'flutter/classic-calculator', roles: ['ci', 'release'], repo: 'classic-calculator', type: 'flutter'],
+    [folder: 'flutter/kids-calculator', roles: ['ci', 'release'], repo: 'kids-calculator', type: 'flutter'],
+    [folder: 'web/readerplay', roles: ['ci'], repo: 'readerplay', type: 'web'],
+    [folder: 'web/hongyu-portal', roles: ['ci'], repo: 'hongyu-portal', type: 'web'],
+    [folder: 'web/veil-backend', roles: ['ci'], repo: 'veil-backend', type: 'web'],
+    [folder: 'web/ip-location', roles: ['ci', 'release'], repo: 'ip-location', type: 'web'],
+    [folder: 'web/piano-practice', roles: ['ci'], repo: 'piano-practice', type: 'web'],
+    [folder: 'web/typing-practice', roles: ['ci'], repo: 'typing-practice', type: 'web'],
+    // The folder only: its deploy job is a standalone job below, and the Android app lives in flutter/share-notes.
+    [folder: 'web/share-notes', roles: [], repo: 'share-notes', type: 'web'],
+]
+
+def descriptions = [
+    'android/ci'    : 'Debug CI for maksonlee/%s: unit tests, debug lint, debug and instrumentation APKs with SHA256SUMS. Triggered by GitHub pushes; uses no release signing material.',
+    'android/release': 'Manual Google Play release for maksonlee/%s: release-branch commit only, tests and lint, signed AAB verification, then a manual approval before the verified AAB is uploaded.',
+    'flutter/ci'    : 'CI for maksonlee/%s: quality gates and a debug AAB uploaded to Artifactory snapshots. Triggered by GitHub pushes; uses no release signing material.',
+    'web/ci'        : 'CI for maksonlee/%s: the repository\'s tests in a container without network access. Triggered by GitHub pushes.',
+    'web/release'   : 'Manual release for maksonlee/%s: builds and smoke-tests a Linux release archive.',
+    'flutter/release': 'Manual Google Play release for maksonlee/%s: release-branch commit only, quality gates, signed release AAB, then a manual approval before any Play access.',
+]
+
+// Jobs with their own Jenkinsfile instead of androidRelease or flutterRelease.
+def jobDescriptions = [
+    'web/ip-location/ci': 'Rust and browser checks for the reviewed IP Location default branch, triggered by GitHub pushes.',
+    'web/ip-location/release': 'Manual Linux arm64 IP Location release. Builds, smoke-tests, archives and fingerprints a release bundle.',
+    'android/veil-android/release': 'Manual Google Play release for maksonlee/veil-android with its own Jenkinsfile: unsigned bundle, signing outside Gradle, verification, then a manual approval before the upload.',
+    'android/termstay/release': 'Manual Google Play release for the Android client of maksonlee/termstay with its own Jenkinsfile: the repository release script builds and signs, then a manual approval before it publishes.',
+    'web/piano-practice/ci': 'CI for maksonlee/piano-practice: builds and tests the site and archives the release bundle. Triggered by GitHub pushes.',
+    'web/typing-practice/ci': 'CI for maksonlee/typing-practice: dependencies with network access, then the typecheck, unit tests, production build and browser tests in a container without it. Triggered by GitHub pushes.',
+    'android/termstay/ci': 'CI for the Android client of maksonlee/termstay with its own Jenkinsfile: the repository\'s setup script and tool/build-android.ps1 -Abi x86_64 (native library, WebView page, debug APK and lint) with the repository\'s own toolchains. Triggered by GitHub pushes; uses no signing material.',
+    'android/veil-android/ci': 'CI for maksonlee/veil-android with its own Jenkinsfile: the documented full gate (checks, debug lint, debug, unsigned release and instrumentation APKs) with the Rust toolchain its native crate requires. Triggered by GitHub pushes; uses no signing material.',
+    'android/gst-stream-wall/ci': 'CI for maksonlee/gst-stream-wall with its own Jenkinsfile: unit tests, debug lint and the shell debug APK in the release job\'s image and Rust toolchain. Triggered by GitHub pushes; uses no release signing material.',
+    'android/cloud-cost-widgets/release': 'Manual Google Play release for maksonlee/cloud-cost-widgets with its own Jenkinsfile: alpha-status reads the Play state, internal-preflight builds and verifies a signed phone or Wear OS bundle, internal-submit uploads the bundle of an approved preflight build to Internal testing, and production-submit promotes the bundles already on Internal testing to Production after approval.',
+]
+
+// Jobs outside the per-project layout, listed so that a rebuilt Jenkins gets them back. Their top-level folders
+// (admin, unity, web, backstage, artifactory) are not declared here and must exist before the seed runs.
+def standaloneJobs = [
+    [job: 'admin/pipelines-ci', description: 'Offline checks of maksonlee/jenkins-pipelines after every push to main: Python tests and a Groovy syntax check of the library, the Job DSL and all Jenkinsfiles.'],
+    [job: 'unity/math-runner-android-build-in-docker', description: 'Builds, verifies, archives and fingerprints the signed Math Runner Android App Bundle in the sealed Unity worker image.'],
+    [job: 'unity/math-runner-play-internal', description: 'Publishes a verified Math Runner AAB from the build job to Google Play Internal testing after a manual approval.'],
+    [job: 'web/piano-practice/deploy', description: 'Manual deployment of a piano-practice CI release bundle to the piano-practice origin: verify-only, stage-only or activate-production.'],
+    [job: 'web/ip-location/deploy', description: 'Manual IP Location deployment of a verified ARM64 release artifact after approval.'],
+    [job: 'backstage/homelab-backstage-main-ci', description: 'CI for maksonlee/homelab-backstage: builds the image and pushes it to Harbor. Triggered by GitHub pushes.'],
+    [job: 'web/hongyu-portal/deploy', description: 'Manual deployment of maksonlee/hongyu-portal to its origin: verify-only, stage-only or activate-production.'],
+    [job: 'web/share-notes/deploy', description: 'Manual deployment of the maksonlee/share-notes web app to its origin: verify-only, stage-only or activate-production.'],
+    [job: 'web/veil-backend/deploy', description: 'Manual deployment of the maksonlee/veil-backend server binary to its origin: verify-only, stage-only or activate-production.'],
+    [job: 'web/readerplay/deploy', description: 'Manual deployment of maksonlee/readerplay to its origin: verify-only, stage-only or activate-production.'],
+    [job: 'web/typing-practice/deploy', description: 'Manual deployment of maksonlee/typing-practice to its origin: verify-only, stage-only or activate-production.'],
+    [job: 'flutter/taiwan-bus-app/backend-deploy', description: 'Manual deployment of the maksonlee/taiwan-bus-app backend to its home host: verify-only or deploy-production, which runs the repository deploy script after an approval.'],
+    [job: 'artifactory/artifactory-cleanup', description: 'Weekly cleanup of the Artifactory android-snapshots repository: every app keeps its newest version folders.'],
+]
+
+def pipelineFromScm = { String name, String text ->
+    pipelineJob(name) {
+        description(text)
+        definition {
+            cpsScm {
+                scm {
+                    git {
+                        remote {
+                            url('git@github.com:maksonlee/jenkins-pipelines.git')
+                            credentials('vault-github-ssh')
+                        }
+                        branch('*/main')
+                    }
+                }
+                scriptPath("Jenkinsfile/${name}/Jenkinsfile")
+                lightweight(true)
+            }
+        }
+    }
+}
+
+projects.each { project ->
+    folder(project.folder) {
+        description("Jenkins jobs for maksonlee/${project.repo}.")
+    }
+    project.roles.each { role ->
+        def name = "${project.folder}/${role}"
+        pipelineFromScm(name, jobDescriptions[name] ?: String.format(descriptions["${project.type}/${role}"], project.repo))
+    }
+}
+
+standaloneJobs.each { standalone ->
+    pipelineFromScm(standalone.job, standalone.description)
+}

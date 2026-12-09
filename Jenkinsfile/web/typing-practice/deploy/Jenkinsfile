@@ -1,0 +1,19 @@
+@Library('jenkins-shared-lib') _
+
+// Manual deployment of maksonlee/typing-practice to typing.maksonlee.com: `npm ci`, then the typecheck, the Vitest
+// tests and the production build, which validates the course, keyboard, challenge and audio assets. The browser tests
+// run in web/typing-practice/ci on every push. nginx serves the link /var/www/typing-practice/current, which
+// activation points at the staged release.
+staticSiteDeploy(
+    site: 'typing-practice',
+    repo: 'typing-practice',
+    url: 'https://typing.maksonlee.com',
+    npmScripts: ['typecheck', 'test', 'build'],
+    statusChecks: ['/': 200, '/index.html': 200, '/this-page-does-not-exist': 404],
+    sameFiles: [
+        '/': 'index.html',
+        '/audio/correct.wav': 'audio/correct.wav',
+        '/audio/incorrect.wav': 'audio/incorrect.wav',
+        '/audio/complete.wav': 'audio/complete.wav'
+    ]
+)

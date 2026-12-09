@@ -1,0 +1,82 @@
+@Library('jenkins-shared-lib') _
+
+// CI for maksonlee/typing-practice main: the checks of its README, that is the typecheck, the Vitest tests, the
+// production build (which validates the course, keyboard, challenge and audio assets) and the Playwright browser
+// tests against the production preview. Dependencies and the Chromium build of the project's Playwright version are
+// installed with network access; the checks then run in a container without it. The browsers are cached on the agent.
+pipeline {
+    agent { label 'ssh-agent-with-docker' }
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        skipDefaultCheckout()
+        timeout(time: 30, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '30', artifactNumToKeepStr: '10'))
+    }
+
+    triggers {
+        githubPush()
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                deleteDir()
+                dir('pipeline-source') {
+                    checkout scm
+                }
+                dir('source') {
+                    git branch: 'main', credentialsId: 'vault-github-ssh',
+                            url: 'git@github.com:maksonlee/typing-practice.git'
+                    sh '''#!/bin/bash
+set -euo pipefail
+echo "typing-practice main: $(git rev-parse HEAD)"
+'''
+                }
+            }
+        }
+
+        stage('Install and test') {
+            steps {
+                withEnv(["BUILD_CONTAINER_RESOURCE_ARGS=${buildContainer.resourceArgs().join(' ')}"]) {
+                    sh '''#!/bin/bash
+set -euo pipefail
+image=$(docker build --quiet pipeline-source/Jenkinsfile/web/typing-practice/ci)
+browsers=/home/administrator/jenkins/web-cache/ms-playwright
+mkdir -p "$browsers"
+# shellcheck disable=SC2206
+run=(docker run --rm --init --shm-size=1g $BUILD_CONTAINER_RESOURCE_ARGS --user "$(id -u):$(id -g)"
+     --mount "type=bind,src=$WORKSPACE/source,dst=/app" --workdir /app
+     --mount "type=bind,src=$browsers,dst=/browsers" --env PLAYWRIGHT_BROWSERS_PATH=/browsers
+     --env HOME=/tmp --env CI=true --env npm_config_cache=/tmp/npm)
+
+# Dependencies: the only step with network access.
+"${run[@]}" "$image" bash -euo pipefail -c '
+  echo "Node $(node --version), npm $(npm --version)"
+  npm ci --no-audit --no-fund
+  npx --no-install playwright install chromium
+'
+
+# Checks: no network.
+"${run[@]}" --network none "$image" bash -euo pipefail -c '
+  npm run typecheck
+  npm test
+  npm run build
+  npm run test:e2e
+'
+'''
+                }
+            }
+        }
+    }
+
+    post {
+        unsuccessful {
+            archiveArtifacts artifacts: 'source/test-results/**', allowEmptyArchive: true
+        }
+        cleanup {
+            cleanWs(deleteDirs: true, notFailBuild: true)
+        }
+    }
+}

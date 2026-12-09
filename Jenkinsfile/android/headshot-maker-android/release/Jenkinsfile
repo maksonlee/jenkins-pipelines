@@ -1,0 +1,9 @@
+@Library('jenkins-shared-lib') _
+
+// Google Play release for maksonlee/headshot-maker-android (com.maksonlee.headshotmaker).
+androidRelease(
+    repo: 'headshot-maker-android',
+    packageName: 'com.maksonlee.headshotmaker',
+    // Each release has also uploaded the store listing from the same commit; keep that behavior explicit.
+    publishListingsWithRelease: true
+)
