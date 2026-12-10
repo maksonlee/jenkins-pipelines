@@ -36,8 +36,34 @@ def call(Map cfg) {
         }
 
         stages {
+            stage('Register Play listing parameters') {
+                when { expression { config.updateDraftListing && !params.containsKey('PUBLISH_LISTING_TO_PLAY') } }
+                steps {
+                    script {
+                        // Keep the common declarative parameters and add these only to the opting-in job.
+                        def definitions = [
+                            string(name: 'GIT_REF', defaultValue: config.branch, trim: true,
+                                description: "${config.branch} or a full commit SHA already contained in origin/${config.branch}"),
+                            booleanParam(name: 'PUBLISH_TO_PLAY', defaultValue: false,
+                                description: 'Upload the verified AAB to Google Play after a manual approval'),
+                            choice(name: 'PLAY_TRACK', choices: config.tracks, description: 'Google Play API track ID'),
+                            choice(name: 'PLAY_RELEASE_STATUS', choices: config.releaseStatuses, description: 'Google Play release status'),
+                            booleanParam(name: 'PUBLISH_LISTING_TO_PLAY', defaultValue: false,
+                                description: 'Update listing metadata for the configured Internal draft after approval'),
+                            string(name: 'PLAY_LISTING_VERSION_CODE', defaultValue: '', trim: true,
+                                description: 'Existing Internal draft versionCode to verify in a listing-only update'),
+                            string(name: 'PLAY_LISTING_AAB_SHA256', defaultValue: '', trim: true,
+                                description: 'Existing Internal draft bundle SHA-256 to verify in a listing-only update')
+                        ]
+                        properties([parameters(definitions)])
+                        env.PLAY_LISTING_PARAMETERS_REGISTERED = 'true'
+                    }
+                }
+            }
+
             stage('Build and verify') {
                 agent { label 'ssh-agent-with-docker' }
+                when { beforeAgent true; expression { env.PLAY_LISTING_PARAMETERS_REGISTERED != 'true' } }
                 stages {
                     stage('Resolve release') {
                         steps {
@@ -48,6 +74,14 @@ def call(Map cfg) {
                                 }
                                 if (!(params.PLAY_TRACK in config.tracks) || !(params.PLAY_RELEASE_STATUS in config.releaseStatuses)) {
                                     error 'PLAY_TRACK or PLAY_RELEASE_STATUS is not offered for this project'
+                                }
+                                if (params.PUBLISH_LISTING_TO_PLAY && (!config.updateDraftListing || params.PUBLISH_TO_PLAY)) {
+                                    error 'Listing updates require a configured Internal draft and cannot upload an AAB'
+                                }
+                                if (params.PUBLISH_LISTING_TO_PLAY &&
+                                    (!(params.PLAY_LISTING_VERSION_CODE ==~ /^[1-9][0-9]*$/) ||
+                                     !(params.PLAY_LISTING_AAB_SHA256 ==~ /^[0-9a-f]{64}$/))) {
+                                    error 'Listing updates require an existing versionCode and AAB SHA-256 to verify'
                                 }
                                 env.GIT_REF = gitRef
                             }
@@ -75,8 +109,10 @@ def call(Map cfg) {
                                         script: libraryResource('android/release/resolve-commit.sh')).trim()
                                 }
                                 // Pass parameters explicitly: a job's first build has no parameter environment variables.
-                                withEnv(["RELEASE_NOTES_DIR=${config.module}/src/main/play/release-notes", "PLAY_TRACK=${params.PLAY_TRACK}"]) {
-                                    sh libraryResource('android/release/check-release-notes.sh')
+                                if (!params.PUBLISH_LISTING_TO_PLAY) {
+                                    withEnv(["RELEASE_NOTES_DIR=${config.module}/src/main/play/release-notes", "PLAY_TRACK=${params.PLAY_TRACK}"]) {
+                                        sh libraryResource('android/release/check-release-notes.sh')
+                                    }
                                 }
                                 currentBuild.description = "${config.repo} ${env.RELEASE_COMMIT.take(12)}"
                             }
@@ -84,6 +120,7 @@ def call(Map cfg) {
                     }
 
                     stage('Test, lint, build & sign AAB') {
+                        when { expression { !params.PUBLISH_LISTING_TO_PLAY } }
                         options { timeout(time: config.buildTimeoutMinutes, unit: 'MINUTES') }
                         steps {
                             script {
@@ -95,6 +132,7 @@ def call(Map cfg) {
                     }
 
                     stage('Verify AAB') {
+                        when { expression { !params.PUBLISH_LISTING_TO_PLAY } }
                         options { timeout(time: 20, unit: 'MINUTES') }
                         steps {
                             script {
@@ -114,11 +152,31 @@ def call(Map cfg) {
                             archiveArtifacts artifacts: config.evidence, fingerprint: true
                         }
                     }
+
+                    stage('Verify Play listing metadata') {
+                        when { expression { params.PUBLISH_LISTING_TO_PLAY } }
+                        steps {
+                            script {
+                                ['play_api.py', 'play_upload.py', 'play_draft_listing.py'].each { name ->
+                                    writeFile file: ".ci/play/${name}", text: libraryResource("play/${name}")
+                                }
+                                env.PLAY_LISTING_PLAN_SHA256 = withEnv(["PLAY_METADATA_ROOT=${config.module}/src/main/play"]) {
+                                    sh(returnStdout: true, script: '''#!/bin/bash
+set -euo pipefail
+python3 .ci/play/play_draft_listing.py plan "$PLAY_METADATA_ROOT" > .ci/play/listing-plan.json
+sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
+''').trim()
+                                }
+                            }
+                            archiveArtifacts artifacts: '.ci/play/listing-plan.json', fingerprint: true
+                            stash name: 'android-draft-listing', includes: "${config.module}/src/main/play/**,.ci/play/**"
+                        }
+                    }
                 }
             }
 
             stage('Approve Google Play upload') {
-                when { expression { params.PUBLISH_TO_PLAY } }
+                when { expression { env.PLAY_LISTING_PARAMETERS_REGISTERED != 'true' && params.PUBLISH_TO_PLAY } }
                 options { timeout(time: config.approvalTimeoutMinutes, unit: 'MINUTES') }
                 steps {
                     input message: "Upload ${config.packageName} ${env.RELEASE_VERSION_NAME} (${env.RELEASE_VERSION_CODE}) " +
@@ -133,7 +191,7 @@ def call(Map cfg) {
 
             stage('Publish to Google Play') {
                 agent { label 'ssh-agent-with-docker' }
-                when { beforeAgent true; expression { params.PUBLISH_TO_PLAY } }
+                when { beforeAgent true; expression { env.PLAY_LISTING_PARAMETERS_REGISTERED != 'true' && params.PUBLISH_TO_PLAY } }
                 options { timeout(time: 30, unit: 'MINUTES') }
                 steps {
                     script {
@@ -155,6 +213,34 @@ def call(Map cfg) {
                             releaseNotesDir: "${playRoot}/release-notes",
                             metadataRoot: config.publishListingsWithRelease ? playRoot : '',
                             verifyInternalDraft: config.verifyInternalDraft
+                        )
+                    }
+                }
+            }
+
+            stage('Approve Play listing update') {
+                when { expression { params.PUBLISH_LISTING_TO_PLAY } }
+                options { timeout(time: config.approvalTimeoutMinutes, unit: 'MINUTES') }
+                steps {
+                    input message: "Update support contact, descriptions and graphics for ${config.packageName} " +
+                        "Internal draft versionCode ${params.PLAY_LISTING_VERSION_CODE}, AAB SHA-256 ${params.PLAY_LISTING_AAB_SHA256}, " +
+                        "from ${env.RELEASE_COMMIT}, listing plan SHA-256 ${env.PLAY_LISTING_PLAN_SHA256}?"
+                }
+            }
+
+            stage('Update Play listing') {
+                agent { label 'ssh-agent-with-docker' }
+                when { beforeAgent true; expression { params.PUBLISH_LISTING_TO_PLAY } }
+                options { timeout(time: 30, unit: 'MINUTES') }
+                steps {
+                    script {
+                        deleteDir()
+                        unstash 'android-draft-listing'
+                        playUpload(
+                            packageName: config.packageName,
+                            metadataRoot: "${config.module}/src/main/play",
+                            listingDraft: [versionCode: params.PLAY_LISTING_VERSION_CODE, sha256: params.PLAY_LISTING_AAB_SHA256],
+                            planSha256: env.PLAY_LISTING_PLAN_SHA256
                         )
                     }
                 }
@@ -188,6 +274,7 @@ def androidReleaseConfig(Map cfg) {
         releaseStatuses          : (cfg.releaseStatuses ?: ['completed', 'draft']) as List,
         publishListingsWithRelease: cfg.publishListingsWithRelease == true,
         verifyInternalDraft      : cfg.verifyInternalDraft == true,
+        updateDraftListing       : cfg.updateDraftListing == true,
         forbiddenPaths           : (cfg.forbiddenPaths ?: []) as List,
         forbiddenAabEntry        : cfg.forbiddenAabEntry as String,
         buildTimeoutMinutes      : (cfg.buildTimeoutMinutes ?: 90) as int,
@@ -233,6 +320,9 @@ def androidReleaseConfig(Map cfg) {
     }
     if (config.verifyInternalDraft && (config.tracks != ['internal'] || config.releaseStatuses != ['draft'])) {
         error 'androidRelease: verifyInternalDraft requires the internal track and draft status only'
+    }
+    if (config.updateDraftListing && !config.verifyInternalDraft) {
+        error 'androidRelease: updateDraftListing requires verifyInternalDraft'
     }
     config.forbiddenPaths.each { path ->
         if (!(path.toString() ==~ /^[A-Za-z0-9_][A-Za-z0-9_.\/-]*$/) || path.toString().contains('..')) {

@@ -191,3 +191,21 @@ verified Internal draft mode.
 | `android/termstay/release` | own Jenkinsfile: runs the repository's `tool/build-android.ps1 -Release -OutputDirectory dist` in the CI image, verifies the bundle on the agent and, with `PUBLISH_TO_PLAY`, after the approval runs `-Publish -Bundle` on the same file. The script reads Vault itself, so the container gets the agent's Vault token, the `vault` binary and `termstay-cache/release.env` (the Vault address and two KV paths), a private file on the agent |
 | `android/gst-stream-wall/release` | own Jenkinsfile (Rust/GStreamer image, upload, promotion and listing modes) |
 | `android/cloud-cost-widgets/release` | own Jenkinsfile and Play tools (one form factor per internal release; alpha-status, internal-preflight, internal-submit and production-submit modes) |
+
+### Update listings for an existing Internal draft
+
+A project with `updateDraftListing: true` can use `PUBLISH_LISTING_TO_PLAY=true` with an explicit
+`GIT_REF`. Leave `PUBLISH_TO_PLAY=false`. Set `PLAY_LISTING_VERSION_CODE` and `PLAY_LISTING_AAB_SHA256`
+to the existing draft's verified version code and bundle checksum. The job validates and archives
+a JSON plan with the support email, descriptions, and each graphic's dimensions and SHA-256. Approval names
+the package, source revision, current draft version and bundle checksum, and the listing plan checksum.
+On the first build after opting in, the job registers the additional parameters and exits before
+checking out app code or accessing Play. The listing parameters are available on the next build.
+
+Keep the public address in `<module>/src/main/play/contact-email.txt`. An optional `contact-website.txt`
+can fill the contact website when it is empty. Under each configured
+listing locale, keep one RGB PNG in `graphics/feature-graphic/` and two through eight RGB PNGs in
+`graphics/phone-screenshots/`, ordered by filename. The job checks both `en-US` and `zh-TW`.
+It adds missing approved images in order and stops if a preexisting image set or contact email differs.
+The committed edit is independently read back and checked against the listing plan and the original
+track, release notes, and AAB. The formal privacy policy declaration is managed in Play Console App content.

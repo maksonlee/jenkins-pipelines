@@ -7,5 +7,6 @@ androidRelease(
     releaseStatuses: ['draft'],
     verifyUploadCertificate: true,
     publishListingsWithRelease: true,
-    verifyInternalDraft: true
+    verifyInternalDraft: true,
+    updateDraftListing: true
 )

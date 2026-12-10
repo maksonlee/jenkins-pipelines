@@ -10,9 +10,27 @@
 //                      the caller has already written that file
 //   metadataRoot       a src/main/play directory whose store listing goes into the same edit; empty sends none
 //   verifyInternalDraft   check initial app state in the upload edit and read back the Internal draft
+//   listingDraft, planSha256, metadataRoot, packageName   update metadata only for the specified existing draft
 // Every value is passed explicitly: a job's first build has no parameter environment variables.
 
 def call(Map cfg) {
+    if (cfg.listingDraft) {
+        if (!cfg.packageName || !cfg.metadataRoot || !(cfg.planSha256 ==~ /^[0-9a-f]{64}$/)) {
+            error 'playUpload: draft listing update requires a package, metadata directory and approved plan checksum'
+        }
+        withEnv([
+            "PLAY_PACKAGE_NAME=${cfg.packageName}",
+            "PLAY_DRAFT_VERSION_CODE=${cfg.listingDraft.versionCode}",
+            "PLAY_DRAFT_AAB_SHA256=${cfg.listingDraft.sha256}",
+            "PLAY_METADATA_ROOT=${cfg.metadataRoot}",
+            "PLAY_LISTING_PLAN_SHA256=${cfg.planSha256}"
+        ]) {
+            withPlayService {
+                sh libraryResource('play/play-draft-listing.sh')
+            }
+        }
+        return
+    }
     ['aabGlob', 'packageName', 'versionName', 'versionCode', 'track', 'releaseStatus', 'expectedSha256'].each { name ->
         if (!cfg[name]) {
             error "playUpload: '${name}' is required"
@@ -41,15 +59,21 @@ set -euo pipefail
 python3 -I "$PLAY_TOOLS/release_notes.py" "$RELEASE_NOTES_DIR" "$PLAY_TRACK" > .play-release-notes.json
 '''
         }
-        withVault([vaultSecrets: [[
-            path: 'secret/jenkins/mobile/shared/play-service',
-            engineVersion: 2,
-            secretValues: [[envVar: 'PLAY_SERVICE_JSON_B64', vaultKey: 'json_b64']]
-        ]]]) {
+        withPlayService {
             if (cfg.verifyInternalDraft != true) {
                 sh libraryResource('play/play-preflight.sh')
             }
             sh libraryResource('play/play-upload.sh')
         }
+    }
+}
+
+def withPlayService(Closure body) {
+    withVault([vaultSecrets: [[
+        path: 'secret/jenkins/mobile/shared/play-service',
+        engineVersion: 2,
+        secretValues: [[envVar: 'PLAY_SERVICE_JSON_B64', vaultKey: 'json_b64']]
+    ]]]) {
+        body()
     }
 }

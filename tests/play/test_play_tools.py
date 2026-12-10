@@ -339,14 +339,17 @@ class PlayToolsTest(unittest.TestCase):
 
 class FlutterStepContractTest(unittest.TestCase):
     STEPS = {name: (ROOT / f"vars/{name}.groovy").read_text(encoding="utf-8")
-             for name in ("flutterAndroid", "flutterCi", "flutterRelease", "playUpload")}
+             for name in ("androidRelease", "flutterAndroid", "flutterCi", "flutterRelease", "playUpload")}
 
     def test_scripts_exist_and_parse(self):
         upload = self.STEPS["playUpload"]
         written = upload[upload.index("['play_api.py'"):upload.index("].each { name ->\n        writeFile")]
         self.assertIn('libraryResource("play/${name}")', upload)
+        native = self.STEPS["androidRelease"]
+        prepared = native[native.index("['play_api.py'"):native.index("].each { name ->")]
+        self.assertIn('libraryResource("play/${name}")', native)
         for folder, directory, always in (("flutter", FLUTTER, set()),
-                                          ("play", TOOLS, set(re.findall(r"'([a-z_]+\.py)'", written)))):
+                                          ("play", TOOLS, set(re.findall(r"'([a-z_]+\.py)'", written + prepared)))):
             loaded = set(always)
             for text in self.STEPS.values():
                 loaded |= set(re.findall(r"libraryResource\(['\"]%s/([^'\"$]+)['\"]\)" % folder, text))
