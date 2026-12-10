@@ -165,6 +165,15 @@ It validates the edit and commits the `draft` with `changesInReviewBehavior=ERRO
 `changesNotSentForReview` for this new app. A separate edit confirms the version, AAB SHA-256, localized release
 notes and updated listing text, then the job discards the read edit.
 
+`verifyInitialListing: true` also updates the app details and checks the approved image sets in
+that draft edit. It checks the details and image hashes again in the read edit. An existing image
+set that differs from the approved files causes validation to stop without committing.
+
+Projects with `dataSafetyPath` and `privacyPolicyUrl` offer `PLAY_TRACK=data-safety` for an
+independent declaration. The job validates and archives the CSV from `GIT_REF` and checks the
+public HTTPS privacy page. With `PUBLISH_TO_PLAY=true` a separate approval identifies the package,
+commit and CSV SHA-256 before sending the declaration to the Google Play API.
+
 With `publishListingsWithRelease: true` the same edit also carries the store listing from that commit: for every
 language under `<module>/src/main/play/listings`, the title and descriptions when the three text files exist and
 the images under `graphics/`, and the app details in `contact-email.txt`, `contact-phone.txt`,
@@ -180,6 +189,7 @@ verified Internal draft mode.
 | `android/float-level/{ci,release}` | package `com.maksonlee.floatinglevel`; same as beepbeep |
 | `android/headshot-maker-android/{ci,release}` | package `com.maksonlee.headshotmaker`; same as beepbeep |
 | `android/taiwandrive/{ci,release}` | engine and pack JVM tests; CI also runs the pipeline, server and script Python suites; alpha/internal; no bundled offline pack; signer checked against Vault |
+| `android/taiwan-weather/{ci,release}` | standard debug outputs with in-process Kotlin; release adds release lint, checks the signer against Vault, rejects demo resources, and stages the first Internal draft with its listing |
 | `android/gst-stream-wall/ci` | own Jenkinsfile: unit tests, debug lint and the shell debug APK in the gst image; one Gradle worker |
 | `android/termstay/ci` | own Jenkinsfile and image (Ubuntu 26.04 with the packages its DEVELOPMENT.md lists): the repository's setup script and `tool/build-android.ps1 -Abi x86_64`, with its own toolchains cached on the agent |
 | `android/veil-android/ci` | own Jenkinsfile and image (Android image plus Rust 1.98.0 with four Android targets and Clippy): the native crate's `cargo test` and `cargo clippy` with warnings denied, as the repository documents them, then the documented full gate with one worker, strict dependency verification and in-process Kotlin |

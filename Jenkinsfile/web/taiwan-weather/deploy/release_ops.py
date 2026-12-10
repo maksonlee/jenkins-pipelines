@@ -2,6 +2,7 @@
 """Verify and install the reviewed Taiwan Weather Linux ARM64 release."""
 
 import argparse
+import base64
 import gzip
 import hashlib
 import http.client
@@ -38,9 +39,11 @@ CERTBOT = Path("/etc/letsencrypt")
 SNIPPET = NGINX / "snippets/taiwan-weather-feed.conf"
 AVAILABLE = NGINX / "sites-available" / HOST
 ENABLED = NGINX / "sites-enabled" / HOST
+PRIVACY_DOCUMENT = NGINX / "taiwan-weather-privacy.html"
 BINARY = INSTALL.name
 MAX_SIZE = 32 * 1024 * 1024
-MODES = ("verify-only", "stage-only", "commission-origin", "activate-production")
+MODES = ("verify-only", "stage-only", "commission-origin", "activate-production", "publish-privacy")
+PUBLIC_MODES = ("stage-only", "activate-production", "publish-privacy")
 WEB = "taiwan-weather-feed.service"
 COLLECTORS = tuple(f"taiwan-weather-sync@{name}.service" for name in ("forecasts", "observations", "alerts"))
 TIMERS = tuple(f"taiwan-weather-{name}.timer" for name in ("forecasts", "observations", "alerts", "history"))
@@ -71,6 +74,17 @@ VHOST_FOOTER = """    location / { return 404; }
 """
 VHOST = (VHOST_HEADER + f"    include {SNIPPET};\n" + VHOST_FOOTER).encode()
 STAGED_VHOST = (VHOST_HEADER + "    location = /v1/catalog.json { return 503; }\n" + VHOST_FOOTER).encode()
+PRIVACY_VHOST = (VHOST_HEADER + f"""    include {SNIPPET};
+
+    location = /privacy {{
+        alias {PRIVACY_DOCUMENT};
+        default_type text/html;
+        charset utf-8;
+        limit_except GET {{ deny all; }}
+        add_header X-Content-Type-Options nosniff always;
+        add_header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" always;
+    }}
+""" + VHOST_FOOTER).encode()
 
 
 def require(condition, message):
@@ -242,13 +256,17 @@ def nginx_ready():
 
 
 def install_vhost(created, replaced, *, staged):
+    desired = STAGED_VHOST if staged else VHOST
+    if not staged and os.path.lexists(PRIVACY_DOCUMENT):
+        metadata(PRIVACY_DOCUMENT, 0o644)
+        desired = PRIVACY_VHOST
     if not staged and os.path.lexists(AVAILABLE):
         metadata(AVAILABLE, 0o644)
         existing = AVAILABLE.read_bytes()
-        if existing == STAGED_VHOST:
+        if existing != desired and existing in (STAGED_VHOST, VHOST):
             replaced[AVAILABLE] = existing
-            publish_file(AVAILABLE, VHOST, 0o644)
-    install_managed(AVAILABLE, STAGED_VHOST if staged else VHOST, created)
+            publish_file(AVAILABLE, desired, 0o644)
+    install_managed(AVAILABLE, desired, created)
 
 
 def configure_nginx(bundle, created, replaced, *, staged=False):
@@ -365,12 +383,26 @@ def origin_certificate():
     return presented
 
 
-def public_check(expected_cert, *, staged):
+def check_privacy(request, sha):
+    status, headers, body = request("/privacy")
+    require(status == 200 and headers.get_content_type() == "text/html" and
+            hashlib.sha256(body).hexdigest() == sha, "Public privacy policy does not match the reviewed page")
+    return {"privacyUrl": f"https://{HOST}/privacy", "privacySha256": sha}
+
+
+def public_check(expected_cert, *, mode, privacy_sha=None):
     records = socket.getaddrinfo(HOST, 443, type=socket.SOCK_STREAM)
     addresses = {endpoint[0] for _, _, _, _, endpoint in records}
     require(addresses and all(ipaddress.ip_address(address).is_global for address in addresses),
             "The weather hostname must resolve to the public ingress")
-    probe = check_staged_feed if staged else lambda request: check_feed(request, all_counties=False)
+    if mode == "stage-only":
+        probe = check_staged_feed
+    elif mode == "publish-privacy":
+        def probe(request):
+            return check_privacy(request, privacy_sha)
+    else:
+        def probe(request):
+            return check_feed(request, all_counties=False)
     for address in sorted(addresses):
         require(cert_fingerprint(address, 443) == expected_cert, "Public ingress did not present the origin certificate")
 
@@ -381,12 +413,13 @@ def public_check(expected_cert, *, staged):
     return {**evidence, "addressesChecked": len(addresses), "certificateSha256": expected_cert}
 
 
-def restore_configs(created, replaced, nginx_changes):
+def restore_configs(created, replaced, nginx_changes, *, reload_systemd=True):
     for path, contents in replaced.items():
         publish_file(path, contents, 0o644)
     for path in reversed(created):
         path.unlink()
-    run("systemctl", "daemon-reload")
+    if reload_systemd:
+        run("systemctl", "daemon-reload")
     if nginx_changes:
         run("nginx", "-t")
         run("systemctl", "reload", "nginx")
@@ -454,6 +487,42 @@ def wait_for_public(certificate, stream):
 
 def origin_request(*args, **kwargs):
     return http_request(*args, **kwargs, tls=True, proxy=True)
+
+
+def publish_privacy(candidate, body, sha, stream):
+    require(0 < len(body) <= 16 * 1024 and hashlib.sha256(body).hexdigest() == sha,
+            "Privacy policy differs from the approved SHA-256")
+    require(AVAILABLE.read_bytes() in (VHOST, PRIVACY_VHOST), "Expected the reviewed live weather virtual host")
+    metadata(AVAILABLE, 0o644)
+    metadata(INSTALL, 0o755)
+    require(digest(INSTALL) == candidate["binarySha256"], "Installed executable differs from the reviewed release")
+    nginx_ready()
+    require(ENABLED.is_symlink() and ENABLED.lstat().st_uid == 0 and ENABLED.resolve() == AVAILABLE,
+            "Expected the reviewed dedicated live weather site link")
+    created = []
+    replaced = {}
+    try:
+        if os.path.lexists(PRIVACY_DOCUMENT):
+            metadata(PRIVACY_DOCUMENT, 0o644)
+            prior = PRIVACY_DOCUMENT.read_bytes()
+            if prior != body:
+                replaced[PRIVACY_DOCUMENT] = prior
+                publish_file(PRIVACY_DOCUMENT, body, 0o644)
+        else:
+            publish_file(PRIVACY_DOCUMENT, body, 0o644)
+            created.append(PRIVACY_DOCUMENT)
+        install_vhost(created, replaced, staged=False)
+        run("nginx", "-t")
+        run("systemctl", "reload", "nginx")
+        certificate = retry(origin_certificate)
+        policy = retry(lambda: check_privacy(origin_request, sha))
+        wait_for_public(certificate, stream)
+    except (ValueError, OSError, KeyError, TypeError, http.client.HTTPException, subprocess.SubprocessError):
+        if created or replaced:
+            restore_configs(created, replaced, True, reload_systemd=False)
+        raise
+    return {**candidate, **policy, "operation": "publish-privacy", "originTlsVerified": True,
+            "certificateSha256": certificate}
 
 
 def stage_release(bundle, candidate, stream):
@@ -562,6 +631,9 @@ def origin(args):
                     size -= len(data)
             bundle = work / "files"
             candidate = verified_bundle(archive, bundle, args.commit, args.sha)
+            if args.operation == "publish-privacy":
+                return publish_privacy(candidate, base64.b64decode(args.privacy_body, validate=True),
+                                       args.privacy_sha, stream)
             if args.operation != "stage-only":
                 check_secret()
             install_root = INSTALL.parent.parent
@@ -581,8 +653,13 @@ def worker(args):
         return candidate
 
     program = Path(__file__).read_text(encoding="utf-8")
-    remote = shlex.join(["sudo", "-n", "/usr/bin/python3", "-I", "-c", program,
-                         "origin", args.operation, args.commit, args.sha])
+    command = ["sudo", "-n", "/usr/bin/python3", "-I", "-c", program, "origin", args.operation, args.commit, args.sha]
+    if args.operation == "publish-privacy":
+        privacy = Path(__file__).with_name("privacy.html").read_bytes()
+        require(0 < len(privacy) <= 16 * 1024 and hashlib.sha256(privacy).hexdigest() == args.privacy_sha,
+                "Privacy policy differs from the approved SHA-256")
+        command.extend(("--privacy-sha", args.privacy_sha, "--privacy-body", base64.b64encode(privacy).decode("ascii")))
+    remote = shlex.join(command)
     ssh = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=12",
            SSH_ORIGIN, remote]
     with subprocess.Popen(ssh, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
@@ -596,12 +673,12 @@ def worker(args):
             line = process.stdout.readline(65536)
             require(line, "Origin did not return a deployment receipt; review the origin diagnostics")
             receipt = json.loads(line)
-            if args.operation in ("stage-only", "activate-production"):
+            if args.operation in PUBLIC_MODES:
                 certificate = receipt.get("certificateSha256", "")
                 require(receipt.get("awaitingPublicCheck") is True and re.fullmatch(r"[a-f0-9]{64}", certificate),
                         "Origin did not return its certificate fingerprint for public verification")
                 try:
-                    public = public_check(certificate, staged=args.operation == "stage-only")
+                    public = public_check(certificate, mode=args.operation, privacy_sha=args.privacy_sha)
                 except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
                     process.stdin.write(b"rejected\n")
                     process.stdin.flush()
@@ -627,10 +704,14 @@ def main():
     parser.add_argument("commit")
     parser.add_argument("sha")
     parser.add_argument("--archive", type=Path)
+    parser.add_argument("--privacy-sha", default="")
+    parser.add_argument("--privacy-body", default="")
     args = parser.parse_args()
     try:
         require(re.fullmatch(r"[a-f0-9]{40}", args.commit) and re.fullmatch(r"[a-f0-9]{64}", args.sha),
                 "Provide the reviewed full commit and archive SHA-256")
+        if args.operation == "publish-privacy":
+            require(re.fullmatch(r"[a-f0-9]{64}", args.privacy_sha), "Provide the reviewed privacy policy SHA-256")
         if args.side == "origin":
             def interrupted(_number, _frame):
                 raise InterruptedError("Origin deployment was interrupted")

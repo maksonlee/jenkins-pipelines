@@ -1,0 +1,18 @@
+@Library('jenkins-shared-lib') _
+
+androidRelease(
+    repo: 'taiwan-weather',
+    packageName: 'com.maksonlee.taiwanweather',
+    verifyTasks: [':app:testDebugUnitTest', ':app:lintDebug', ':app:lintRelease'],
+    kotlinInProcess: true,
+    tracks: ['internal'],
+    releaseStatuses: ['draft'],
+    verifyUploadCertificate: true,
+    publishListingsWithRelease: true,
+    verifyInternalDraft: true,
+    verifyInitialListing: true,
+    dataSafetyPath: 'distribution/google-play/data-safety.csv',
+    privacyPolicyUrl: 'https://taiwan-weather.maksonlee.com/privacy',
+    forbiddenAabEntry: '^base/assets/v1/',
+    approvalNote: 'Save the first release and store listing as an Internal draft.'
+)

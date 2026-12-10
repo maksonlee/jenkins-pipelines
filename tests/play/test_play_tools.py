@@ -1,5 +1,6 @@
 """Offline tests for the shared Play tools: fake Play API, fake signing, synthetic bundles; no network."""
 
+import csv
 import hashlib
 import importlib
 import io
@@ -21,6 +22,7 @@ play_api = importlib.import_module("play_api")
 preflight = importlib.import_module("play_version_preflight")
 upload = importlib.import_module("play_upload")
 release_notes = importlib.import_module("release_notes")
+data_safety = importlib.import_module("play_data_safety")
 APP = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.example.app"
 UPLOAD = "https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/com.example.app"
 
@@ -74,6 +76,25 @@ class PlayToolsTest(unittest.TestCase):
         self.assertEqual(decode(payload)["exp"], 3700)
         self.assertEqual(signature, "c2ln")
         sign.assert_called_once()
+
+    def test_data_safety_only_sends_reviewed_declaration_after_policy_check(self):
+        path = self.dir / "data-safety.csv"
+        with path.open("w", encoding="utf-8", newline="") as output:
+            writer = csv.writer(output)
+            writer.writerow(data_safety.FIELDS)
+            writer.writerow(("TEST", "", "TRUE", "REQUIRED", "Example question"))
+        declaration, sha256 = data_safety.read_declaration(str(path))
+        policy = "https://example.invalid/privacy"
+        service = play_api.load_service(str(self.service))
+        with mock.patch.object(data_safety, "verify_policy") as verify:
+            with self.assertRaisesRegex(SystemExit, "approved SHA-256"):
+                data_safety.save(str(path), policy, "com.example.app", "0" * 64, service)
+            self.assertFalse(self.fake.calls)
+            verify.assert_not_called()
+            data_safety.save(str(path), policy, "com.example.app", sha256, service)
+            verify.assert_called_once_with(policy)
+        self.assertEqual(self.methods(), [("POST", play_api.TOKEN_URL), ("POST", "APP/dataSafety")])
+        self.assertEqual(self.fake.calls[-1][2], {"safetyLabels": declaration})
 
     def test_preflight_rejects_used_version_code_and_always_deletes_edit(self):
         self.fake.bundles = [3, 5]
@@ -240,6 +261,57 @@ class PlayToolsTest(unittest.TestCase):
                 self.assertFalse(any(url.endswith("?uploadType=media") for _, url, _ in original.calls))
                 self.assertEqual(original.calls[-1], ("DELETE", "APP/edits/edit-1", None))
 
+    def test_verified_initial_listing_preserves_matching_image_and_checks_details_before_and_after_commit(self):
+        original = self.fake
+        bundle = {"versionCode": 7, "sha256": hashlib.sha256(b"release bundle").hexdigest()}
+        root = self.dir / "play"
+        listing = root / "listings/zh-TW"
+        icon = listing / "graphics/icon/icon.png"
+        icon.parent.mkdir(parents=True)
+        icon.write_bytes(b"approved icon")
+        icon_hash = play_api.b64url(hashlib.sha256(icon.read_bytes()).digest())
+        for name, value in (("title.txt", "名稱"), ("short-description.txt", "簡介"), ("full-description.txt", "說明")):
+            (listing / name).write_text(value, encoding="utf-8")
+        (root / "contact-email.txt").write_text("support@example.invalid\n", encoding="utf-8")
+        (root / "default-language.txt").write_text("zh-TW\n", encoding="utf-8")
+        details = {"contactEmail": "support@example.invalid", "defaultLanguage": "zh-TW"}
+        current_icon = icon_hash
+
+        def play(method, url, **options):
+            response = original(method, url, **options)
+            if method == "POST" and url == APP + "/edits" and original.calls.count(("POST", "APP/edits", None)) > 1:
+                return {"id": "read-edit"}
+            if method == "GET" and url.endswith("/icon"):
+                return {"images": [{"sha256": current_icon}]}
+            if method == "GET" and url.endswith("/details"):
+                return {**details, "contactPhone": "unchanged"}
+            if method == "GET" and url.endswith("/read-edit/listings/zh-TW"):
+                return {"title": "名稱", "shortDescription": "簡介", "fullDescription": "說明"}
+            if url.endswith("/read-edit/tracks/internal"):
+                return {"releases": [{"versionCodes": ["7"], "status": "draft", "releaseNotes": [
+                    {"language": "en-US", "text": "Notes"}, {"language": "zh-TW", "text": "說明"},
+                ]}]}
+            if url.endswith("/read-edit/bundles"):
+                return {"bundles": [bundle]}
+            if url.endswith("/bundles?uploadType=media"):
+                return bundle
+            return response
+
+        self.fake = play
+        env = {"PLAY_VERIFY_INTERNAL_DRAFT": "true", "PLAY_VERIFY_INITIAL_LISTING": "true", "PLAY_VERSION_CODE": "7"}
+        self.run_upload(status="draft", track="internal", environ=env, metadata_root=str(root))
+        self.assertIn(("PATCH", "APP/edits/edit-1/details", details), original.calls)
+        self.assertIn(("GET", "APP/edits/read-edit/details", None), original.calls)
+        self.assertIn(("GET", "APP/edits/read-edit/listings/zh-TW/icon", None), original.calls)
+        self.assertFalse(any(method != "GET" and "/icon" in url for method, url, _ in original.calls))
+
+        current_icon = "0" * 64
+        original.calls.clear()
+        with self.assertRaisesRegex(SystemExit, "icon differs from the approved image set"):
+            self.run_upload(status="draft", track="internal", environ=env, metadata_root=str(root))
+        self.assertTrue(all(":commit" not in url for _, url, _ in original.calls))
+        self.assertEqual(original.calls[-1], ("DELETE", "APP/edits/edit-1", None))
+
     def test_upload_checks_the_release_artifact_report(self):
         bundle, _ = self.release_inputs()
         report = self.dir / "report.json"
@@ -343,7 +415,7 @@ class FlutterStepContractTest(unittest.TestCase):
 
     def test_scripts_exist_and_parse(self):
         upload = self.STEPS["playUpload"]
-        written = upload[upload.index("['play_api.py'"):upload.index("].each { name ->\n        writeFile")]
+        written = ''.join(re.findall(r"\['play_api\.py'[^]]*\]\.each \{ name ->", upload))
         self.assertIn('libraryResource("play/${name}")', upload)
         native = self.STEPS["androidRelease"]
         prepared = native[native.index("['play_api.py'"):native.index("].each { name ->")]

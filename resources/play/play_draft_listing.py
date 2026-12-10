@@ -1,7 +1,5 @@
 """Validate or update app support and graphics for a verified Internal release."""
 
-import base64
-import binascii
 import hashlib
 import json
 import pathlib
@@ -10,6 +8,7 @@ import struct
 import sys
 
 import play_api
+from play_api import sha256_hex as image_digest
 from play_upload import listing_text, read_required_text, verify_play_bundle
 
 
@@ -20,18 +19,6 @@ COMMIT_QUERY = '?changesInReviewBehavior=ERROR_IF_IN_REVIEW'
 
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def image_digest(value: str) -> str:
-    if re.fullmatch(r'[0-9a-fA-F]{64}', value):
-        return value.lower()
-    try:
-        decoded = base64.b64decode(value + '=' * (-len(value) % 4), altchars=b'-_', validate=True)
-    except (ValueError, binascii.Error):
-        decoded = b''
-    if len(decoded) != 32:
-        raise SystemExit('Google Play returned a malformed image SHA-256')
-    return decoded.hex()
 
 
 def png_asset(path: pathlib.Path, root: pathlib.Path, image_type: str) -> dict:

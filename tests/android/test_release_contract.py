@@ -115,9 +115,9 @@ class AndroidReleaseContractTest(unittest.TestCase):
         self.assertIn('input message:', STEP[approve_listing:apply_listing])
         self.assertIn('playUpload(', STEP[apply_listing:])
         self.assertIn("sh libraryResource('play/play-draft-listing.sh')", UPLOAD)
-        self.assertIn("config.tracks + (config.updateDraftListing ? ['listing'] : [])", STEP)
+        self.assertIn("choices: config.tracks + config.metadataOperations", STEP)
         verify_only = STEP.index("stage('Test, lint, build & sign AAB')")
-        self.assertIn("params.PLAY_TRACK != 'listing'", STEP[verify_only:verify_only + 150])
+        self.assertIn("params.PLAY_TRACK in config.tracks", STEP[verify_only:verify_only + 150])
         callers = 0
         for user in list(ROOT.glob("vars/*.groovy")) + list((ROOT / "Jenkinsfile").rglob("Jenkinsfile")):
             text = user.read_text(encoding="utf-8")

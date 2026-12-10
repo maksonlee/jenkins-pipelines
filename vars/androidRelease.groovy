@@ -32,8 +32,8 @@ def call(Map cfg) {
             booleanParam(name: 'PUBLISH_TO_PLAY', defaultValue: false,
                 description: config.updateDraftListing ? 'Apply the selected Play operation after manual approval' :
                     'Upload the verified AAB to Google Play after a manual approval')
-            choice(name: 'PLAY_TRACK', choices: config.tracks + (config.updateDraftListing ? ['listing'] : []),
-                description: config.updateDraftListing ? 'Google Play track or listing operation for the existing Internal release' :
+            choice(name: 'PLAY_TRACK', choices: config.tracks + config.metadataOperations,
+                description: config.metadataOperations ? 'Google Play track or project metadata operation' :
                     'Google Play API track ID')
             choice(name: 'PLAY_RELEASE_STATUS', choices: config.releaseStatuses, description: 'Google Play release status')
         }
@@ -49,8 +49,7 @@ def call(Map cfg) {
                                 if (!gitRef || (gitRef != config.branch && !(gitRef ==~ /^[0-9a-fA-F]{40}$/))) {
                                     error "GIT_REF must be ${config.branch} or a full 40-character commit SHA"
                                 }
-                                def updateListing = config.updateDraftListing && params.PLAY_TRACK == 'listing'
-                                if ((!(params.PLAY_TRACK in config.tracks) && !updateListing) ||
+                                if (!(params.PLAY_TRACK in config.tracks + config.metadataOperations) ||
                                     !(params.PLAY_RELEASE_STATUS in config.releaseStatuses)) {
                                     error 'PLAY_TRACK or PLAY_RELEASE_STATUS is not offered for this project'
                                 }
@@ -80,7 +79,7 @@ def call(Map cfg) {
                                         script: libraryResource('android/release/resolve-commit.sh')).trim()
                                 }
                                 // Pass parameters explicitly: a job's first build has no parameter environment variables.
-                                if (params.PLAY_TRACK != 'listing') {
+                                if (params.PLAY_TRACK in config.tracks) {
                                     withEnv(["RELEASE_NOTES_DIR=${config.module}/src/main/play/release-notes", "PLAY_TRACK=${params.PLAY_TRACK}"]) {
                                         sh libraryResource('android/release/check-release-notes.sh')
                                     }
@@ -91,19 +90,20 @@ def call(Map cfg) {
                     }
 
                     stage('Test, lint, build & sign AAB') {
-                        when { expression { params.PLAY_TRACK != 'listing' } }
+                        when { expression { params.PLAY_TRACK in config.tracks } }
                         options { timeout(time: config.buildTimeoutMinutes, unit: 'MINUTES') }
                         steps {
                             script {
                                 gradleRelease(":${config.module}:bundleRelease", androidReleaseGradleConfig(config, [
-                                    extraArgs: config.verifyTasks
+                                    extraArgs: config.verifyTasks + (config.kotlinInProcess ?
+                                        ['-Pkotlin.compiler.execution.strategy=in-process'] : [])
                                 ]))
                             }
                         }
                     }
 
                     stage('Verify AAB') {
-                        when { expression { params.PLAY_TRACK != 'listing' } }
+                        when { expression { params.PLAY_TRACK in config.tracks } }
                         options { timeout(time: 20, unit: 'MINUTES') }
                         steps {
                             script {
@@ -120,6 +120,11 @@ def call(Map cfg) {
                                 currentBuild.description = "${config.repo} ${env.RELEASE_VERSION_NAME} (${env.RELEASE_VERSION_CODE}) ${env.RELEASE_COMMIT.take(12)}"
                             }
                             stash name: 'android-release-aab', includes: config.evidence
+                            script {
+                                if (config.verifyInitialListing && params.PUBLISH_TO_PLAY) {
+                                    stash name: 'android-initial-listing', includes: "${config.module}/src/main/play/**"
+                                }
+                            }
                             archiveArtifacts artifacts: config.evidence, fingerprint: true
                         }
                     }
@@ -143,11 +148,23 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                             stash name: 'android-draft-listing', includes: "${config.module}/src/main/play/**,.ci/play/**"
                         }
                     }
+
+                    stage('Verify Play Data safety declaration') {
+                        when { expression { params.PLAY_TRACK == 'data-safety' } }
+                        steps {
+                            script {
+                                env.PLAY_DATA_SAFETY_SHA256 = playUpload.prepareDataSafety(
+                                    path: config.dataSafetyPath, privacyPolicyUrl: config.privacyPolicyUrl)
+                                stash name: 'android-data-safety', includes: config.dataSafetyPath
+                                archiveArtifacts artifacts: config.dataSafetyPath, fingerprint: true
+                            }
+                        }
+                    }
                 }
             }
 
             stage('Approve Google Play upload') {
-                when { expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK != 'listing' } }
+                when { expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK in config.tracks } }
                 options { timeout(time: config.approvalTimeoutMinutes, unit: 'MINUTES') }
                 steps {
                     input message: "Upload ${config.packageName} ${env.RELEASE_VERSION_NAME} (${env.RELEASE_VERSION_CODE}) " +
@@ -162,11 +179,17 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
 
             stage('Publish to Google Play') {
                 agent { label 'ssh-agent-with-docker' }
-                when { beforeAgent true; expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK != 'listing' } }
+                when { beforeAgent true; expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK in config.tracks } }
                 options { timeout(time: 30, unit: 'MINUTES') }
                 steps {
                     script {
+                        if (config.verifyInitialListing) {
+                            deleteDir()
+                        }
                         unstash 'android-release-aab'
+                        if (config.verifyInitialListing) {
+                            unstash 'android-initial-listing'
+                        }
                         withEnv(["RELEASE_AAB=${config.aab}", "PUBLICATION_DIR=${config.publicationDir}"]) {
                             sh libraryResource('android/release/stage-verified-aab.sh')
                         }
@@ -183,7 +206,8 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                             expectedSha256: env.RELEASE_AAB_SHA256,
                             releaseNotesDir: "${playRoot}/release-notes",
                             metadataRoot: config.publishListingsWithRelease ? playRoot : '',
-                            verifyInternalDraft: config.verifyInternalDraft
+                            verifyInternalDraft: config.verifyInternalDraft,
+                            verifyInitialListing: config.verifyInitialListing
                         )
                     }
                 }
@@ -250,6 +274,30 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                     }
                 }
             }
+
+            stage('Approve Play Data safety declaration') {
+                when { expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'data-safety' } }
+                options { timeout(time: config.approvalTimeoutMinutes, unit: 'MINUTES') }
+                steps {
+                    input message: "Save the Play Data safety declaration for ${config.packageName}, " +
+                        "from ${env.RELEASE_COMMIT}, CSV SHA-256 ${env.PLAY_DATA_SAFETY_SHA256}?"
+                }
+            }
+
+            stage('Save Play Data safety declaration') {
+                agent { label 'ssh-agent-with-docker' }
+                when { beforeAgent true; expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'data-safety' } }
+                options { timeout(time: 10, unit: 'MINUTES') }
+                steps {
+                    script {
+                        deleteDir()
+                        unstash 'android-data-safety'
+                        playUpload.saveDataSafety(
+                            packageName: config.packageName, path: config.dataSafetyPath,
+                            privacyPolicyUrl: config.privacyPolicyUrl, sha256: env.PLAY_DATA_SAFETY_SHA256)
+                    }
+                }
+            }
         }
 
         post {
@@ -275,11 +323,15 @@ def androidReleaseConfig(Map cfg) {
         verifyUploadCertificate  : cfg.verifyUploadCertificate == true,
         passSigningProperties    : cfg.get('passSigningProperties', false) as boolean,
         verifyTasks              : (cfg.verifyTasks ?: [":${module}:testDebugUnitTest", ":${module}:lintDebug"]) as List,
+        kotlinInProcess          : cfg.kotlinInProcess == true,
         tracks                   : (cfg.tracks ?: ['internal']) as List,
         releaseStatuses          : (cfg.releaseStatuses ?: ['completed', 'draft']) as List,
         publishListingsWithRelease: cfg.publishListingsWithRelease == true,
         verifyInternalDraft      : cfg.verifyInternalDraft == true,
+        verifyInitialListing     : cfg.verifyInitialListing == true,
         updateDraftListing       : cfg.updateDraftListing == true,
+        dataSafetyPath           : (cfg.dataSafetyPath ?: '') as String,
+        privacyPolicyUrl         : (cfg.privacyPolicyUrl ?: '') as String,
         forbiddenPaths           : (cfg.forbiddenPaths ?: []) as List,
         forbiddenAabEntry        : cfg.forbiddenAabEntry as String,
         buildTimeoutMinutes      : (cfg.buildTimeoutMinutes ?: 90) as int,
@@ -292,6 +344,7 @@ def androidReleaseConfig(Map cfg) {
     config.publicationDir = "${module}/build/outputs/play-publication"
     config.evidence = ['*.aab', '*.aab.sha256', 'signature-verification.txt', 'release-manifest.txt', 'bundletool-validate.txt']
         .collect { "${config.releaseDir}/${it}" }.join(',')
+    config.metadataOperations = (config.updateDraftListing ? ['listing'] : []) + (config.dataSafetyPath ? ['data-safety'] : [])
 
     if (!(config.approvalNote ==~ /^[A-Za-z0-9 .,;:()\/-]{0,300}$/)) {
         error 'androidRelease: approvalNote may hold only letters, digits, spaces and basic punctuation'
@@ -328,6 +381,13 @@ def androidReleaseConfig(Map cfg) {
     }
     if (config.updateDraftListing && !config.verifyInternalDraft) {
         error 'androidRelease: updateDraftListing requires verifyInternalDraft'
+    }
+    if (config.verifyInitialListing && !(config.verifyInternalDraft && config.publishListingsWithRelease)) {
+        error 'androidRelease: verifyInitialListing requires verifyInternalDraft and publishListingsWithRelease'
+    }
+    if (config.dataSafetyPath && (!(config.dataSafetyPath ==~ /^[A-Za-z0-9_][A-Za-z0-9_.\/-]*\.csv$/) ||
+            config.dataSafetyPath.contains('..') || !(config.privacyPolicyUrl ==~ /^https:\/\/[a-zA-Z0-9.-]+\/[a-zA-Z0-9_\/-]+$/))) {
+        error 'androidRelease: Data safety requires a repository CSV path and a public HTTPS privacy-policy URL'
     }
     config.forbiddenPaths.each { path ->
         if (!(path.toString() ==~ /^[A-Za-z0-9_][A-Za-z0-9_.\/-]*$/) || path.toString().contains('..')) {

@@ -3,7 +3,7 @@ def firstRun() {
 }
 
 def originModes() {
-    ['stage-only', 'commission-origin', 'activate-production']
+    ['stage-only', 'commission-origin', 'activate-production', 'publish-privacy']
 }
 
 def applyChanges() {
@@ -37,8 +37,8 @@ pipeline {
     }
 
     parameters {
-        choice(name: 'MODE', choices: ['verify-only', 'stage-only', 'commission-origin', 'activate-production'],
-               description: 'Verify an archive, stage a disabled origin with TLS, commission live weather, or activate a release')
+        choice(name: 'MODE', choices: ['verify-only', 'stage-only', 'commission-origin', 'activate-production', 'publish-privacy'],
+               description: 'Verify an archive, stage a disabled origin with TLS, commission live weather, activate a release, or publish the privacy policy')
         string(name: 'CI_BUILD', defaultValue: '', trim: true, description: 'Successful web/taiwan-weather/ci build number')
         string(name: 'COMMIT', defaultValue: '', trim: true, description: 'Full reviewed source commit SHA')
         string(name: 'ARCHIVE_SHA256', defaultValue: '', trim: true, description: 'Reviewed ARM64 archive SHA-256')
@@ -82,6 +82,10 @@ pipeline {
                         error('The selected CI build must have result SUCCESS.')
                     }
                     copyCandidate()
+                    env.TW_PRIVACY_SHA = ''
+                    if (env.TW_MODE == 'publish-privacy') {
+                        env.TW_PRIVACY_SHA = sh(returnStdout: true, script: 'sha256sum "$TOOLS/privacy.html"').trim().split(/\s+/)[0]
+                    }
                 }
                 sh '''#!/usr/bin/env bash
 set -euo pipefail
@@ -89,10 +93,13 @@ mkdir deploy-evidence
 git -C pipeline-source rev-parse HEAD > deploy-evidence/pipeline-commit.txt
 python3 "$TOOLS/release_ops.py" worker verify-only "$TW_COMMIT" "$TW_SHA" --archive "$TW_ARCHIVE" \
     | tee deploy-evidence/candidate.json
+if [ -n "${TW_PRIVACY_SHA:-}" ]; then
+    printf '%s  privacy.html\n' "$TW_PRIVACY_SHA" > deploy-evidence/privacy-sha256.txt
+fi
 '''
                 script {
                     if (applyChanges()) {
-                        stash name: 'deploy-tools', includes: "${env.TOOLS}/release_ops.py"
+                        stash name: 'deploy-tools', includes: "${env.TOOLS}/release_ops.py,${env.TOOLS}/privacy.html"
                     }
                 }
             }
@@ -114,6 +121,7 @@ python3 "$TOOLS/release_ops.py" worker verify-only "$TW_COMMIT" "$TW_SHA" --arch
                         'stage-only': 'Install the publisher and disabled systemd units, and provision DNS-01 TLS for the unavailable response.',
                         'commission-origin': 'Install and verify the live weather services and the dedicated origin TLS.',
                         'activate-production': 'Activate and verify public HTTPS.',
+                        'publish-privacy': "Publish the privacy policy at /privacy with SHA-256 ${env.TW_PRIVACY_SHA}.",
                     ][env.TW_MODE]
                     timeout(time: 30, unit: 'MINUTES') {
                         input message: "${action} Taiwan Weather Linux ARM64 ${env.TW_MODE} on ubuntu@app.maksonlee.com for " +
@@ -136,7 +144,7 @@ python3 "$TOOLS/release_ops.py" worker verify-only "$TW_COMMIT" "$TW_SHA" --arch
                 sh '''#!/usr/bin/env bash
 set -euo pipefail
 mkdir deploy-evidence
-python3 "$TOOLS/release_ops.py" worker "$TW_MODE" "$TW_COMMIT" "$TW_SHA" --archive "$TW_ARCHIVE" \
+python3 "$TOOLS/release_ops.py" worker "$TW_MODE" "$TW_COMMIT" "$TW_SHA" --archive "$TW_ARCHIVE" --privacy-sha "${TW_PRIVACY_SHA:-}" \
     | tee deploy-evidence/deployment.json
 '''
             }

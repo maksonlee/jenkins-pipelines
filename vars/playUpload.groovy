@@ -54,7 +54,8 @@ def call(Map cfg) {
         "EXPECTED_AAB_SHA256=${cfg.expectedSha256}",
         "RELEASE_NOTES_DIR=${cfg.releaseNotesDir ?: ''}",
         "PLAY_METADATA_ROOT=${cfg.metadataRoot ?: ''}",
-        'PLAY_VERIFY_INTERNAL_DRAFT=' + (cfg.verifyInternalDraft == true ? 'true' : 'false')
+        'PLAY_VERIFY_INTERNAL_DRAFT=' + (cfg.verifyInternalDraft == true ? 'true' : 'false'),
+        'PLAY_VERIFY_INITIAL_LISTING=' + (cfg.verifyInitialListing == true ? 'true' : 'false')
     ]) {
         if (cfg.releaseNotesDir) {
             sh '''#!/bin/bash
@@ -78,5 +79,44 @@ def withPlayService(Closure body) {
         secretValues: [[envVar: 'PLAY_SERVICE_JSON_B64', vaultKey: 'json_b64']]
     ]]]) {
         body()
+    }
+}
+
+def loadDataSafetyTools() {
+    ['play_api.py', 'play_data_safety.py'].each { name ->
+        writeFile file: ".ci/play/${name}", text: libraryResource("play/${name}")
+    }
+}
+
+def prepareDataSafety(Map cfg) {
+    loadDataSafetyTools()
+    return withEnv(["PLAY_DATA_SAFETY_PATH=${cfg.path}", "PLAY_PRIVACY_POLICY_URL=${cfg.privacyPolicyUrl}"]) {
+        sh(returnStdout: true, script: '''#!/bin/bash
+set -euo pipefail
+python3 .ci/play/play_data_safety.py check "$PLAY_DATA_SAFETY_PATH" "$PLAY_PRIVACY_POLICY_URL"
+''').trim()
+    }
+}
+
+def saveDataSafety(Map cfg) {
+    if (!(cfg.sha256 ==~ /^[0-9a-f]{64}$/)) {
+        error 'playUpload: Data safety requires the approved CSV SHA-256'
+    }
+    loadDataSafetyTools()
+    withEnv([
+        "PLAY_DATA_SAFETY_PATH=${cfg.path}",
+        "PLAY_PRIVACY_POLICY_URL=${cfg.privacyPolicyUrl}",
+        "PLAY_PACKAGE_NAME=${cfg.packageName}",
+        "PLAY_DATA_SAFETY_SHA256=${cfg.sha256}"
+    ]) {
+        withPlayService {
+            sh '''#!/bin/bash
+set -euo pipefail
+: "${PLAY_SERVICE_JSON_B64:?ERROR: PLAY_SERVICE_JSON_B64 is empty or unset}"
+printf %s "$PLAY_SERVICE_JSON_B64" | sed 's/^data:[^,]*,//' | tr -d '\r\n ' | base64 -d | \\
+    python3 .ci/play/play_data_safety.py save "$PLAY_DATA_SAFETY_PATH" "$PLAY_PRIVACY_POLICY_URL" \\
+        "$PLAY_PACKAGE_NAME" "$PLAY_DATA_SAFETY_SHA256"
+'''
+        }
     }
 }

@@ -35,6 +35,15 @@ have zero active alerts. The HTTPS check also checks gzip, HEAD, cache revalidat
 route visibility. The history timer starts bounded CODiS batches to build station coverage over
 time. Existing archived months stay in the feed directory across deployments.
 
+## Publish the Android privacy policy
+
+Run `publish-privacy` with the successful CI build, source commit and archive digest for the
+currently installed publisher. The approval also shows the SHA-256 of `privacy.html` from the
+pipeline checkout. The job installs the policy at [the public privacy URL](https://taiwan-weather.maksonlee.com/privacy),
+validates and reloads Nginx, and checks the document digest over origin and public HTTPS. The
+publisher and collector timers continue running. A failed verification restores the prior virtual
+host and privacy document. Keep the public URL in the Android settings and Play Console App content.
+
 Keep the deployment receipt for the approved build. If a deployment check fails, the helper restores
 the prior publisher binary, restores service and timer state and removes the configuration files
 created during the failed run. Origin state, weather data, historical observations and a successfully

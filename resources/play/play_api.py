@@ -5,6 +5,7 @@ Jenkins agent's python3. The service-account JSON never leaves the file the job 
 """
 
 import base64
+import binascii
 import json
 import os
 import subprocess
@@ -22,6 +23,18 @@ SCOPE = 'https://www.googleapis.com/auth/androidpublisher'
 
 def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b'=').decode('ascii')
+
+
+def sha256_hex(value: str) -> str:
+    if len(value) == 64 and all(char in '0123456789abcdefABCDEF' for char in value):
+        return value.lower()
+    try:
+        decoded = base64.b64decode(value + '=' * (-len(value) % 4), altchars=b'-_', validate=True)
+    except (ValueError, binascii.Error):
+        decoded = b''
+    if len(decoded) != 32:
+        raise SystemExit('Google Play returned a malformed SHA-256')
+    return decoded.hex()
 
 
 def openssl_sign(signing_input: str, private_key: str) -> bytes:

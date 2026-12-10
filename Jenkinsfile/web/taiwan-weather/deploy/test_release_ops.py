@@ -176,5 +176,56 @@ class OriginVhostTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), ops.STAGED_VHOST)
 
 
+class PrivacyTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        directory = Path(work.name)
+        self.installed = directory / "publisher"
+        self.site = directory / "vhost"
+        self.privacy = directory / "privacy.html"
+        self.installed.write_bytes(b"Publisher")
+        self.site.write_bytes(ops.VHOST)
+        self.body = b"<!doctype html><html><title>Privacy</title></html>"
+        self.sha = hashlib.sha256(self.body).hexdigest()
+        self.candidate = {"binarySha256": ops.digest(self.installed)}
+        connection = SimpleNamespace(is_symlink=lambda: True,
+                                     lstat=lambda: SimpleNamespace(st_uid=0),
+                                     resolve=lambda: self.site)
+        self.enterContext(patch.multiple(ops, INSTALL=self.installed, AVAILABLE=self.site,
+                                         PRIVACY_DOCUMENT=self.privacy, ENABLED=connection))
+        self.enterContext(patch.object(ops, "metadata"))
+        self.enterContext(patch.object(ops, "nginx_ready"))
+        self.enterContext(patch.object(ops, "origin_certificate", return_value="cert"))
+        self.enterContext(patch.object(ops, "check_privacy", return_value={"privacySha256": self.sha}))
+        self.enterContext(patch.object(ops, "publish_file", side_effect=lambda path, data, mode: path.write_bytes(data)))
+
+    def test_approved_policy_reloads_only_nginx_and_survives_future_web_deploys(self):
+        with patch.object(ops, "wait_for_public"), patch.object(ops, "run") as commands:
+            result = ops.publish_privacy(self.candidate, self.body, self.sha, None)
+            ops.install_vhost([], {}, staged=False)
+        self.assertEqual(self.body, self.privacy.read_bytes())
+        self.assertEqual(ops.PRIVACY_VHOST, self.site.read_bytes())
+        self.assertEqual(self.sha, result["privacySha256"])
+        self.assertEqual([call.args for call in commands.call_args_list],
+                         [("nginx", "-t"), ("systemctl", "reload", "nginx")])
+
+    def test_failed_external_check_restores_the_original_live_site(self):
+        with (patch.object(ops, "wait_for_public", side_effect=ValueError("Failed verification")),
+              patch.object(ops, "run")):
+            with self.assertRaisesRegex(ValueError, "Failed verification"):
+                ops.publish_privacy(self.candidate, self.body, self.sha, None)
+        self.assertFalse(self.privacy.exists())
+        self.assertEqual(ops.VHOST, self.site.read_bytes())
+
+    def test_rejects_unapproved_bytes_and_custom_live_configs(self):
+        with self.assertRaisesRegex(ValueError, "approved SHA-256"):
+            ops.publish_privacy(self.candidate, b"Different page", self.sha, None)
+        self.site.write_bytes(b"server { return 200; }")
+        with self.assertRaisesRegex(ValueError, "reviewed live weather virtual host"):
+            ops.publish_privacy(self.candidate, self.body, self.sha, None)
+        self.assertFalse(self.privacy.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
