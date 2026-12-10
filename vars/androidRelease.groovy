@@ -153,7 +153,8 @@ def call(Map cfg) {
                             releaseStatus: params.PLAY_RELEASE_STATUS,
                             expectedSha256: env.RELEASE_AAB_SHA256,
                             releaseNotesDir: "${playRoot}/release-notes",
-                            metadataRoot: config.publishListingsWithRelease ? playRoot : ''
+                            metadataRoot: config.publishListingsWithRelease ? playRoot : '',
+                            verifyInternalDraft: config.verifyInternalDraft
                         )
                     }
                 }
@@ -186,6 +187,7 @@ def androidReleaseConfig(Map cfg) {
         tracks                   : (cfg.tracks ?: ['internal']) as List,
         releaseStatuses          : (cfg.releaseStatuses ?: ['completed', 'draft']) as List,
         publishListingsWithRelease: cfg.publishListingsWithRelease == true,
+        verifyInternalDraft      : cfg.verifyInternalDraft == true,
         forbiddenPaths           : (cfg.forbiddenPaths ?: []) as List,
         forbiddenAabEntry        : cfg.forbiddenAabEntry as String,
         buildTimeoutMinutes      : (cfg.buildTimeoutMinutes ?: 90) as int,
@@ -228,6 +230,9 @@ def androidReleaseConfig(Map cfg) {
         if (!(status in ['completed', 'draft'])) {
             error "androidRelease: unsupported release status '${status}'"
         }
+    }
+    if (config.verifyInternalDraft && (config.tracks != ['internal'] || config.releaseStatuses != ['draft'])) {
+        error 'androidRelease: verifyInternalDraft requires the internal track and draft status only'
     }
     config.forbiddenPaths.each { path ->
         if (!(path.toString() ==~ /^[A-Za-z0-9_][A-Za-z0-9_.\/-]*$/) || path.toString().contains('..')) {

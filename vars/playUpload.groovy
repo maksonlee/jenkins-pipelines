@@ -9,6 +9,7 @@
 //   releaseNotesDir    build .play-release-notes.json from <dir>/<language>/<track>.txt or default.txt; without it
 //                      the caller has already written that file
 //   metadataRoot       a src/main/play directory whose store listing goes into the same edit; empty sends none
+//   verifyInternalDraft   require an empty Internal track, keep the edit out of review and read back the draft
 // Every value is passed explicitly: a job's first build has no parameter environment variables.
 
 def call(Map cfg) {
@@ -31,7 +32,8 @@ def call(Map cfg) {
         "PLAY_ROLLOUT_FRACTION=${cfg.rolloutFraction ?: ''}",
         "EXPECTED_AAB_SHA256=${cfg.expectedSha256}",
         "RELEASE_NOTES_DIR=${cfg.releaseNotesDir ?: ''}",
-        "PLAY_METADATA_ROOT=${cfg.metadataRoot ?: ''}"
+        "PLAY_METADATA_ROOT=${cfg.metadataRoot ?: ''}",
+        'PLAY_VERIFY_INTERNAL_DRAFT=' + (cfg.verifyInternalDraft == true ? 'true' : 'false')
     ]) {
         if (cfg.releaseNotesDir) {
             sh '''#!/bin/bash

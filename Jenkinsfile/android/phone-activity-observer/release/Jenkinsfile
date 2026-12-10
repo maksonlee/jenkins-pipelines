@@ -1,0 +1,11 @@
+@Library('jenkins-shared-lib') _
+
+androidRelease(
+    repo: 'phone-activity-observer',
+    packageName: 'com.maksonlee.phoneactivityobserver',
+    tracks: ['internal'],
+    releaseStatuses: ['draft'],
+    verifyUploadCertificate: true,
+    publishListingsWithRelease: true,
+    verifyInternalDraft: true
+)

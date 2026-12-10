@@ -157,11 +157,17 @@ this order:
 `approvalNote` appends one fixed sentence to the approval message. `learn-go-board-game` uses it to warn that an
 upload replaces a release that is still in review, which the job cannot detect.
 
+`verifyInternalDraft: true` requires `tracks: ['internal']` and `releaseStatuses: ['draft']`. This mode checks that
+the Internal track has no release before uploading. It validates the edit and requests a commit without sending
+changes for review or interrupting an existing review. Existing listing image sets are preserved. After the commit
+it opens a separate edit to confirm the draft version, AAB SHA-256 and any updated listing titles, then discards
+that read edit. The A Eye release job uses this mode.
+
 With `publishListingsWithRelease: true` the same edit also carries the store listing from that commit: for every
 language under `<module>/src/main/play/listings`, the title and descriptions when the three text files exist and
 the images under `graphics/`, and the app details in `contact-email.txt`, `contact-phone.txt`,
-`contact-website.txt` and `default-language.txt` when present. Only the four apps that always published their
-listing keep it. Images of a type are replaced as a set on every release.
+`contact-website.txt` and `default-language.txt` when present. Images of a type are replaced as a set, except in the
+verified Internal draft mode.
 
 ## Projects
 

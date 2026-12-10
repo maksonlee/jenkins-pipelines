@@ -20,6 +20,7 @@ def projects = [
     [folder: 'android/cloud-cost-widgets', roles: ['ci', 'release'], repo: 'cloud-cost-widgets', type: 'android'],
     [folder: 'android/veil-android', roles: ['ci', 'release'], repo: 'veil-android', type: 'android'],
     [folder: 'android/termstay', roles: ['ci', 'release'], repo: 'termstay', type: 'android'],
+    [folder: 'android/phone-activity-observer', roles: ['release'], repo: 'phone-activity-observer', type: 'android'],
     [folder: 'flutter/taiwan-bus-app', roles: ['ci', 'release'], repo: 'taiwan-bus-app', type: 'flutter'],
     [folder: 'flutter/share-notes', roles: ['ci', 'release'], repo: 'share-notes', type: 'flutter'],
     [folder: 'flutter/classic-calculator', roles: ['ci', 'release'], repo: 'classic-calculator', type: 'flutter'],

@@ -94,12 +94,12 @@ class PlayToolsTest(unittest.TestCase):
         notes_path.write_text(json.dumps(notes if notes is not None else {"zh-TW": " 說明 ", "en-US": "Notes"}), encoding="utf-8")
         return bundle, notes_path
 
-    def run_upload(self, status="completed", fraction="", environ=None, notes=None, metadata_root=""):
+    def run_upload(self, status="completed", fraction="", environ=None, notes=None, metadata_root="", track="alpha"):
         bundle, notes_path = self.release_inputs(notes)
         env = {"EXPECTED_AAB_SHA256": hashlib.sha256(bundle.read_bytes()).hexdigest(), "PLAY_METADATA_ROOT": metadata_root}
         env.update(environ or {})
         with mock.patch("sys.stdout", new_callable=io.StringIO):
-            upload.main([str(self.service), str(bundle), "com.example.app", "alpha", status, fraction, str(notes_path)], env)
+            upload.main([str(self.service), str(bundle), "com.example.app", track, status, fraction, str(notes_path)], env)
 
     def test_upload_uses_one_edit_and_commits_the_track_release(self):
         self.run_upload()
@@ -120,6 +120,77 @@ class PlayToolsTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "approved for upload"):
             self.run_upload(environ={"EXPECTED_AAB_SHA256": "0" * 64})
         self.assertEqual(self.fake.calls, [])
+
+    def test_verified_draft_does_not_replace_existing_internal_release(self):
+        original = self.fake
+
+        def with_existing_release(method, url, **options):
+            response = original(method, url, **options)
+            if url.endswith("/tracks"):
+                return {"tracks": [{"track": "internal", "releases": [{"versionCodes": ["6"], "status": "draft"}]}]}
+            return response
+
+        self.fake = with_existing_release
+        env = {"PLAY_VERIFY_INTERNAL_DRAFT": "true", "PLAY_VERSION_CODE": "7"}
+        with self.assertRaisesRegex(SystemExit, "refusing to replace"):
+            self.run_upload(status="draft", track="internal", environ=env)
+        self.assertEqual([(method, url) for method, url, _ in original.calls], [
+            ("POST", play_api.TOKEN_URL), ("POST", "APP/edits"), ("GET", "APP/edits/edit-1/tracks"),
+            ("DELETE", "APP/edits/edit-1"),
+        ])
+
+    def test_verified_draft_validates_commits_with_review_guard_and_checks_new_edit(self):
+        original = self.fake
+        aab_hash = hashlib.sha256(b"release bundle").hexdigest()
+        root = self.dir / "play"
+        listing = root / "listings/en-US"
+        listing.mkdir(parents=True)
+        for name, text in (("title.txt", "Title"), ("short-description.txt", "Short"), ("full-description.txt", "Full")):
+            (listing / name).write_text(text, encoding="utf-8")
+        known_bundle = {"versionCode": 7, "sha256": aab_hash}
+        readback_hash = aab_hash
+        icon = listing / "graphics/icon/icon.png"
+        icon.parent.mkdir(parents=True)
+        icon.write_bytes(b"proposed icon")
+
+        def with_draft_readback(method, url, **options):
+            response = original(method, url, **options)
+            if method == "POST" and url.endswith("/edits") and original.calls.count(("POST", "APP/edits", None)) > 1:
+                return {"id": "read-edit"}
+            if url.endswith("?uploadType=media"):
+                return known_bundle
+            if url.endswith("/read-edit/bundles"):
+                return {"bundles": [{**known_bundle, "sha256": readback_hash}]}
+            if url.endswith("/read-edit/tracks/internal"):
+                return {"releases": [{"versionCodes": ["7"], "status": "draft"}]}
+            if url.endswith("/read-edit/listings/en-US"):
+                return {"title": "Title"}
+            if method == "GET" and url.endswith("/listings/en-US/icon"):
+                return {"images": [{"id": "keep-existing-icon"}]}
+            return response
+
+        self.fake = with_draft_readback
+        env = {"PLAY_VERIFY_INTERNAL_DRAFT": "true", "PLAY_VERSION_CODE": "7"}
+        self.run_upload(status="draft", track="internal", environ=env, metadata_root=str(root))
+        self.assertEqual([(method, url) for method, url, _ in original.calls][2:], [
+            ("GET", "APP/edits/edit-1/tracks"),
+            ("POST", "UPLOAD/edits/edit-1/bundles?uploadType=media"),
+            ("PUT", "APP/edits/edit-1/listings/en-US"),
+            ("GET", "APP/edits/edit-1/listings/en-US/icon"),
+            ("PUT", "APP/edits/edit-1/tracks/internal"),
+            ("POST", "APP/edits/edit-1:validate"),
+            ("POST", "APP/edits/edit-1:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW&changesNotSentForReview=true"),
+            ("POST", "APP/edits"),
+            ("GET", "APP/edits/read-edit/tracks/internal"),
+            ("GET", "APP/edits/read-edit/bundles"),
+            ("GET", "APP/edits/read-edit/listings/en-US"),
+            ("DELETE", "APP/edits/read-edit"),
+        ])
+        original.calls.clear()
+        readback_hash = "0" * 64
+        with self.assertRaisesRegex(SystemExit, "differs from the approved artifact"):
+            self.run_upload(status="draft", track="internal", environ=env, metadata_root=str(root))
+        self.assertEqual(original.calls[-1], ("DELETE", "APP/edits/read-edit", None))
 
     def test_upload_checks_the_release_artifact_report(self):
         bundle, _ = self.release_inputs()
