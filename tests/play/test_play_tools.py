@@ -147,6 +147,10 @@ class PlayToolsTest(unittest.TestCase):
         listing.mkdir(parents=True)
         for name, text in (("title.txt", "Title"), ("short-description.txt", "Short"), ("full-description.txt", "Full")):
             (listing / name).write_text(text, encoding="utf-8")
+        translated = root / "listings/zh-TW"
+        translated.mkdir()
+        for name, text in (("title.txt", "名稱"), ("short-description.txt", "簡介"), ("full-description.txt", "完整說明")):
+            (translated / name).write_text(text, encoding="utf-8")
         known_bundle = {"versionCode": 7, "sha256": aab_hash}
         readback_hash = aab_hash
         reuse_bundle = False
@@ -169,9 +173,14 @@ class PlayToolsTest(unittest.TestCase):
                     {"language": "en-US", "text": "Notes"}, {"language": "zh-TW", "text": "說明"},
                 ]}]}
             if url.endswith("/edit-1/listings"):
-                return {"listings": [{"language": "en-US", "title": "Title"}]}
+                return {"listings": [
+                    {"language": "en-US", "title": "Setup title", "video": "existing video"},
+                    {"language": "fr-FR", "title": "Existing locale"},
+                ]}
             if url.endswith("/read-edit/listings/en-US"):
-                return {"title": "Title", "shortDescription": "Short", "fullDescription": "Full"}
+                return {"title": "Title", "shortDescription": "Short", "fullDescription": "Full", "video": "existing video"}
+            if url.endswith("/read-edit/listings/zh-TW"):
+                return {"title": "名稱", "shortDescription": "簡介", "fullDescription": "完整說明"}
             if method == "GET" and url.endswith("/listings/en-US/icon"):
                 return {"images": [{"id": "keep-existing-icon"}]}
             return response
@@ -183,10 +192,11 @@ class PlayToolsTest(unittest.TestCase):
             ("GET", "APP/edits/edit-1/tracks"),
             ("GET", "APP/edits/edit-1/apks"),
             ("GET", "APP/edits/edit-1/bundles"),
-            ("POST", "UPLOAD/edits/edit-1/bundles?uploadType=media"),
             ("GET", "APP/edits/edit-1/listings"),
-            ("PUT", "APP/edits/edit-1/listings/en-US"),
+            ("POST", "UPLOAD/edits/edit-1/bundles?uploadType=media"),
+            ("PATCH", "APP/edits/edit-1/listings/en-US"),
             ("GET", "APP/edits/edit-1/listings/en-US/icon"),
+            ("PUT", "APP/edits/edit-1/listings/zh-TW"),
             ("PUT", "APP/edits/edit-1/tracks/internal"),
             ("POST", "APP/edits/edit-1:validate"),
             ("POST", "APP/edits/edit-1:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW"),
@@ -195,8 +205,12 @@ class PlayToolsTest(unittest.TestCase):
             ("GET", "APP/edits/read-edit/tracks"),
             ("GET", "APP/edits/read-edit/bundles"),
             ("GET", "APP/edits/read-edit/listings/en-US"),
+            ("GET", "APP/edits/read-edit/listings/zh-TW"),
             ("DELETE", "APP/edits/read-edit"),
         ])
+        self.assertIn(("PATCH", "APP/edits/edit-1/listings/en-US", {
+            "title": "Title", "shortDescription": "Short", "fullDescription": "Full",
+        }), original.calls)
         original.calls.clear()
         reuse_bundle = True
         self.run_upload(status="draft", track="internal", environ=env, metadata_root=str(root))

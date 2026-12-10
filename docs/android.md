@@ -159,11 +159,11 @@ upload replaces a release that is still in review, which the job cannot detect.
 
 `verifyInternalDraft: true` requires `tracks: ['internal']` and `releaseStatuses: ['draft']`. The A Eye release job
 uses this mode for its first draft. In the upload edit it requires empty tracks and no APKs. The bundle inventory
-must be empty or contain only the exact approved version and SHA-256, which it reuses. Existing listing text must
-be empty or match the approved fields, and existing images are preserved. The job validates the edit and commits
-the `draft` with `changesInReviewBehavior=ERROR_IF_IN_REVIEW`. Google rejects `changesNotSentForReview` for this
-new app. A separate edit confirms the version, AAB SHA-256, localized release notes and updated listing text, then
-the job discards the read edit.
+must be empty or contain only the exact approved version and SHA-256, which it reuses. The job updates the title
+and descriptions in the configured locales, preserving other listing fields, existing images and app details.
+It validates the edit and commits the `draft` with `changesInReviewBehavior=ERROR_IF_IN_REVIEW`. Google rejects
+`changesNotSentForReview` for this new app. A separate edit confirms the version, AAB SHA-256, localized release
+notes and updated listing text, then the job discards the read edit.
 
 With `publishListingsWithRelease: true` the same edit also carries the store listing from that commit: for every
 language under `<module>/src/main/play/listings`, the title and descriptions when the three text files exist and

@@ -117,7 +117,39 @@ def content_type_for_image(path: pathlib.Path) -> str:
     raise SystemExit(f'Unsupported Play listing image type: {path}')
 
 
-def sync_listing_metadata(token: str, package_name: str, edit_id: str, metadata_root: str, bootstrap=False) -> dict:
+def listing_text(language_dir: pathlib.Path) -> dict:
+    text_files = [language_dir / name for name in ('title.txt', 'short-description.txt', 'full-description.txt')]
+    if not any(path.exists() for path in text_files):
+        return {}
+    values = [read_required_text(path) for path in text_files]
+    for (name, limit), value in zip(LISTING_LIMITS, values):
+        if len(value) > limit:
+            raise SystemExit(f'Play {name} for {language_dir.name} exceeds {limit} characters: {len(value)}')
+    return dict(zip(('title', 'shortDescription', 'fullDescription'), values))
+
+
+def plan_draft_listings(token: str, edit_url: str, metadata_root: str) -> dict:
+    listings_root = pathlib.Path(metadata_root) / 'listings'
+    if not metadata_root or not listings_root.is_dir():
+        return {}
+    listings = play_api.request_json('GET', edit_url + '/listings', token=token).get('listings', [])
+    existing = {listing['language']: listing for listing in listings}
+    plan = {}
+    for language_dir in sorted(path for path in listings_root.iterdir() if path.is_dir()):
+        listing = listing_text(language_dir)
+        if listing:
+            current = existing.get(language_dir.name)
+            if current is None:
+                plan[language_dir.name] = ('PUT', listing)
+                print(f'New Play listing text for {language_dir.name}.')
+            else:
+                plan[language_dir.name] = ('PATCH', listing)
+                fields = ', '.join(key for key, value in listing.items() if current.get(key) != value)
+                print(f'Play listing text for {language_dir.name}, fields to update: {fields or "none"}.')
+    return plan
+
+
+def sync_listing_metadata(token: str, package_name: str, edit_id: str, metadata_root: str, draft_plan=None) -> dict:
     listings_root = pathlib.Path(metadata_root) / 'listings'
     if not metadata_root or not listings_root.is_dir():
         print(f'No Play listing metadata found at {listings_root}; skipping listing sync.')
@@ -126,29 +158,16 @@ def sync_listing_metadata(token: str, package_name: str, edit_id: str, metadata_
     upload_base = play_api.upload_url(package_name)
     listings_url = base + f'/edits/{edit_id}/listings'
     language_dirs = sorted(path for path in listings_root.iterdir() if path.is_dir())
-    existing = {}
-    if bootstrap:
-        listings = play_api.request_json('GET', listings_url, token=token).get('listings', [])
-        existing = {listing['language']: listing for listing in listings}
-        if existing.keys() - {path.name for path in language_dirs}:
-            raise SystemExit('Google Play has existing listings outside the approved initial draft locales')
     updated = {}
     image_count = 0
     for language_dir in language_dirs:
         language = play_api.quote(language_dir.name)
-        text_files = [language_dir / name for name in ('title.txt', 'short-description.txt', 'full-description.txt')]
-        if any(path.exists() for path in text_files):
-            values = [read_required_text(path) for path in text_files]
-            for (name, limit), value in zip(LISTING_LIMITS, values):
-                if len(value) > limit:
-                    raise SystemExit(f'Play {name} for {language_dir.name} exceeds {limit} characters: {len(value)}')
-            listing = {
-                'title': values[0], 'shortDescription': values[1], 'fullDescription': values[2],
-            }
-            current = existing.get(language_dir.name, {})
-            if current.get('video') or any(current.get(key) not in (None, '', value) for key, value in listing.items()):
-                raise SystemExit(f'Google Play {language_dir.name} has listing content outside the approved initial draft')
-            play_api.request_json('PUT', listings_url + f'/{language}', token=token, data=listing)
+        if draft_plan is None:
+            method, listing = 'PUT', listing_text(language_dir)
+        else:
+            method, listing = draft_plan.get(language_dir.name, ('', {}))
+        if listing:
+            play_api.request_json(method, listings_url + f'/{language}', token=token, data=listing)
             updated[language] = listing
             print(f'Updated Play listing text for {language_dir.name}.')
 
@@ -163,7 +182,7 @@ def sync_listing_metadata(token: str, package_name: str, edit_id: str, metadata_
             if not images:
                 continue
             path = f'/edits/{edit_id}/listings/{language}/{play_api.quote(image_type)}'
-            if bootstrap:
+            if draft_plan is not None:
                 if play_api.request_json('GET', base + path, token=token).get('images'):
                     print(f'Kept existing Play {image_type} image(s) for {language_dir.name}.')
                     continue
@@ -255,9 +274,12 @@ def main(argv, environ=os.environ) -> None:
     print(f'Created Google Play edit: {edit_id}')
     edit_url = base + f'/edits/{edit_id}'
     track_url = edit_url + f'/tracks/{play_api.quote(track)}'
+    metadata_root = environ.get('PLAY_METADATA_ROOT', '')
     try:
         sha256 = hashlib.sha256(bundle).hexdigest() if verify_draft else ''
-        if verify_draft and has_existing_bundle(token, edit_url, environ['PLAY_VERSION_CODE'], sha256):
+        reuse_bundle = verify_draft and has_existing_bundle(token, edit_url, environ['PLAY_VERSION_CODE'], sha256)
+        draft_plan = plan_draft_listings(token, edit_url, metadata_root) if verify_draft else None
+        if reuse_bundle:
             version_code = environ['PLAY_VERSION_CODE']
             print(f'Reusing approved Google Play bundle versionCode: {version_code}')
         else:
@@ -267,8 +289,9 @@ def main(argv, environ=os.environ) -> None:
             print(f'Uploaded bundle versionCode: {version_code}')
             if verify_draft:
                 verify_play_bundle(uploaded, environ['PLAY_VERSION_CODE'], sha256)
-        listings = sync_listing_metadata(token, package_name, edit_id, environ.get('PLAY_METADATA_ROOT', ''), bootstrap=verify_draft)
-        sync_app_details(token, package_name, edit_id, environ.get('PLAY_METADATA_ROOT', ''))
+        listings = sync_listing_metadata(token, package_name, edit_id, metadata_root, draft_plan=draft_plan)
+        if not verify_draft:
+            sync_app_details(token, package_name, edit_id, metadata_root)
         release = track_release(version_code, status, rollout_fraction, notes)
         play_api.request_json('PUT', track_url, token=token, data={'track': track, 'releases': [release]})
         if verify_draft:
