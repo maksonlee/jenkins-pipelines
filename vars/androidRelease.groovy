@@ -199,15 +199,19 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                                 string(name: 'VERSION_CODE', description: 'VersionCode from the verified Internal release'),
                                 string(name: 'AAB_SHA256', description: 'SHA-256 of its signed App Bundle'),
                                 choice(name: 'INTERNAL_STATUS', choices: ['draft', 'completed'],
-                                    description: 'Existing release status. Completed releases only support temporary review-free validation.')
+                                    description: 'Existing Internal release status'),
+                                choice(name: 'LISTING_OPERATION', choices: ['validate', 'submit'],
+                                    description: 'Validate a temporary edit or submit the listing and queued Play Console changes for review')
                             ])
                         if (!(target.VERSION_CODE ==~ /^[1-9][0-9]*$/) || !(target.AAB_SHA256 ==~ /^[0-9a-f]{64}$/) ||
-                            !(target.INTERNAL_STATUS in ['draft', 'completed'])) {
-                            error 'Listing operations require the existing Internal status, versionCode and AAB SHA-256'
+                            !(target.INTERNAL_STATUS in ['draft', 'completed']) ||
+                            !(target.LISTING_OPERATION in ['validate', 'submit'])) {
+                            error 'Listing operations require an explicit operation and the existing Internal status, versionCode and AAB SHA-256'
                         }
                         env.PLAY_LISTING_VERSION_CODE = target.VERSION_CODE
                         env.PLAY_LISTING_AAB_SHA256 = target.AAB_SHA256
                         env.PLAY_LISTING_INTERNAL_STATUS = target.INTERNAL_STATUS
+                        env.PLAY_LISTING_OPERATION = target.LISTING_OPERATION
                     }
                 }
             }
@@ -217,9 +221,9 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                 options { timeout(time: config.approvalTimeoutMinutes, unit: 'MINUTES') }
                 steps {
                     script {
-                        def operation = env.PLAY_LISTING_INTERNAL_STATUS == 'completed' ?
-                            'Validate support contact, descriptions and graphics in a temporary edit without committing or sending for review' :
-                            'Update support contact, descriptions and graphics'
+                        def operation = env.PLAY_LISTING_OPERATION == 'submit' ?
+                            'Submit support contact, descriptions and graphics and any queued Play Console changes for review' :
+                            'Validate support contact, descriptions and graphics in a temporary edit without committing or sending for review'
                         input message: "${operation} for ${config.packageName} " +
                             "Internal release status ${env.PLAY_LISTING_INTERNAL_STATUS}, versionCode ${env.PLAY_LISTING_VERSION_CODE}, " +
                             "AAB SHA-256 ${env.PLAY_LISTING_AAB_SHA256}, from ${env.RELEASE_COMMIT}, " +
@@ -240,7 +244,7 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                             packageName: config.packageName,
                             metadataRoot: "${config.module}/src/main/play",
                             listingDraft: [versionCode: env.PLAY_LISTING_VERSION_CODE, sha256: env.PLAY_LISTING_AAB_SHA256,
-                                status: env.PLAY_LISTING_INTERNAL_STATUS],
+                                status: env.PLAY_LISTING_INTERNAL_STATUS, operation: env.PLAY_LISTING_OPERATION],
                             planSha256: env.PLAY_LISTING_PLAN_SHA256
                         )
                     }

@@ -6,4 +6,5 @@ play_json=$(mktemp "$PWD/play-service.XXXXXX")
 trap 'rm -f -- "$play_json"' EXIT
 printf %s "${PLAY_SERVICE_JSON_B64}" | sed 's/^data:[^,]*,//' | tr -d '\r\n ' | base64 -d > "$play_json"
 python3 .ci/play/play_draft_listing.py apply "$play_json" "$PLAY_PACKAGE_NAME" "$PLAY_DRAFT_VERSION_CODE" \
-  "$PLAY_DRAFT_AAB_SHA256" "$PLAY_METADATA_ROOT" "$PLAY_LISTING_PLAN_SHA256" "$PLAY_LISTING_INTERNAL_STATUS"
+  "$PLAY_DRAFT_AAB_SHA256" "$PLAY_METADATA_ROOT" "$PLAY_LISTING_PLAN_SHA256" "$PLAY_LISTING_INTERNAL_STATUS" \
+  "$PLAY_LISTING_OPERATION"

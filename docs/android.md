@@ -199,16 +199,18 @@ with an explicit `GIT_REF` and `PLAY_RELEASE_STATUS=draft` for a listing-only up
 Internal release. The job validates and archives a JSON plan with the support email, descriptions,
 and each graphic's dimensions and SHA-256. Enable `PUBLISH_TO_PLAY` to request the prepared operation.
 At the first input, give the existing release's track status, verified version code and bundle
-checksum. Final approval names the package, source revision, status, version, bundle checksum and
-listing plan checksum.
+checksum, then select `validate` or `submit`. Final approval names the operation, package, source
+revision, status, version, bundle checksum and listing plan checksum.
 
 Keep the public address in `<module>/src/main/play/contact-email.txt`. An optional `contact-website.txt`
 can fill the contact website when it is empty. Under each configured
 listing locale, keep one RGB PNG in `graphics/feature-graphic/` and two through eight RGB PNGs in
 `graphics/phone-screenshots/`, ordered by filename. The job checks both `en-US` and `zh-TW`.
 It adds missing approved images in order and stops if a preexisting image set or contact email differs.
-For a `completed` release, the job validates a temporary edit, discards it and opens a fresh edit to
-verify the existing listings, all releases and their notes, and all uploaded artifacts. Use Play
-Console to save changes separately from sending them for review. For a `draft` release, the committed
-edit is independently read back against the listing plan and the original track, notes and AAB.
+The default operation, `validate`, discards the temporary edit and opens a fresh edit to verify the
+existing listings, releases, notes and artifacts. Use Play Console to save changes separately from sending
+them for review. Select `submit` only when the listing and all changes queued in Play Console can be sent for
+review together. The job commits edits with a listing change and asks Play to reject the edit if an
+existing review is underway. A fresh edit verifies the committed listings, release data and artifacts.
+Submitting for an Internal `draft` requires a single Internal release and one AAB.
 The formal privacy policy declaration is managed in Play Console App content.

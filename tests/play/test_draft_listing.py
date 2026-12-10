@@ -65,6 +65,9 @@ class Play:
         if path == '/tracks/internal/releases' and method == 'GET':
             return {'releases': [{'activeArtifacts': [{'versionCode': 1}],
                                   'releaseLifecycleState': 'RELEASE_LIFECYCLE_STATE_PUBLISHED'}]}
+        if path == '/tracks/alpha/releases' and method == 'GET':
+            return {'releases': [{'activeArtifacts': [{'versionCode': 1}],
+                                  'releaseLifecycleState': 'RELEASE_LIFECYCLE_STATE_DRAFT'}]}
         if path.startswith('/edits/id'):
             path = path.removeprefix('/edits/id')
             if method == 'GET':
@@ -118,8 +121,8 @@ class DraftListingTest(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def update(self):
-        publish.run('ci.json', PACKAGE, '1', BUNDLE, self.root, self.plan_digest)
+    def update(self, status='draft'):
+        publish.run('ci.json', PACKAGE, '1', BUNDLE, self.root, self.plan_digest, status, 'submit')
 
     def test_committed_listing_only_changes_the_approved_fields_and_missing_images(self):
         original = copy.deepcopy(self.play.committed)
@@ -199,7 +202,7 @@ class DraftListingTest(unittest.TestCase):
             row for row in self.play.committed['/listings']['listings'] if row['language'] != 'zh-TW'
         ]
         original = copy.deepcopy(self.play.committed)
-        publish.run('ci.json', PACKAGE, '1', BUNDLE, self.root, self.plan_digest, 'completed', True)
+        publish.run('ci.json', PACKAGE, '1', BUNDLE, self.root, self.plan_digest, 'completed')
         self.assertEqual(self.play.committed, original)
         calls = [(method, path) for method, path, _, _ in self.play.calls]
         self.assertIn(('PUT', '/edits/id/listings/zh-TW'), calls)
@@ -211,10 +214,33 @@ class DraftListingTest(unittest.TestCase):
                              for method, path in calls))
         self.assertIsNone(self.play.edit)
 
-    def test_completed_release_cannot_enter_commit_mode(self):
-        with self.assertRaisesRegex(SystemExit, 'temporary listing validation only'):
-            publish.run('ci.json', PACKAGE, '1', BUNDLE, self.root, self.plan_digest, 'completed')
+    def test_invalid_operation_fails_before_play_access(self):
+        with self.assertRaisesRegex(SystemExit, 'listing operation validate or submit'):
+            publish.run('ci.json', PACKAGE, '1', BUNDLE, self.root, self.plan_digest, 'completed', 'unknown')
         self.assertEqual(self.play.calls, [])
+
+    def test_completed_submit_preserves_existing_alpha_and_other_artifacts(self):
+        self.play.committed['/tracks/internal']['releases'][0]['status'] = 'completed'
+        self.play.committed['/tracks']['tracks'][1]['releases'][0]['status'] = 'completed'
+        self.play.committed['/tracks']['tracks'].append({
+            'track': 'alpha', 'releases': [{'status': 'draft', 'versionCodes': ['1'],
+                                          'releaseNotes': [{'language': 'en-US', 'text': 'Alpha'}]}]})
+        self.play.committed['/bundles']['bundles'].append({'versionCode': 2, 'sha256': 'cd' * 32})
+        self.play.committed['/apks']['apks'] = [{'versionCode': 3, 'sha256': 'ef' * 32}]
+        original = copy.deepcopy(self.play.committed)
+        self.update('completed')
+        calls = [(method, path) for method, path, _, _ in self.play.calls]
+        self.assertEqual(calls.count(('POST', '/edits/id:commit' + publish.COMMIT_QUERY)), 1)
+        self.assertIn(('GET', '/tracks/alpha/releases'), calls)
+        self.assertTrue(all(method == 'GET' for method, path in calls
+                            if any(part in path for part in ('/tracks', '/bundles', '/apks'))))
+        for path in ('/tracks', '/tracks/internal', '/bundles', '/apks'):
+            self.assertEqual(self.play.committed[path], original[path])
+        for locale, types in self.approved['images'].items():
+            for image_type, assets in types.items():
+                images = self.play.committed[f'/listings/{locale}/{image_type}']['images']
+                self.assertEqual([publish.image_digest(image['sha256']) for image in images],
+                                 [asset['sha256'] for asset in assets])
 
     def test_draft_commit_does_not_create_a_missing_locale(self):
         self.play.committed['/listings']['listings'] = [
@@ -229,7 +255,7 @@ class DraftListingTest(unittest.TestCase):
         self.play.calls.clear()
         self.play.committed['/tracks/internal']['releases'][0]['status'] = 'completed'
         self.play.committed['/tracks']['tracks'][1]['releases'][0]['status'] = 'completed'
-        publish.run('ci.json', PACKAGE, '1', BUNDLE, self.root, self.plan_digest, 'completed', True)
+        publish.run('ci.json', PACKAGE, '1', BUNDLE, self.root, self.plan_digest, 'completed')
         calls = [(method, path) for method, path, _, _ in self.play.calls]
         self.assertIn(('POST', '/edits/id:validate'), calls)
         self.assertFalse(any(method in ('PATCH', 'PUT') or ':commit' in path or 'uploadType=' in path
@@ -239,4 +265,11 @@ class DraftListingTest(unittest.TestCase):
         self.play.drop_committed_contact = True
         with self.assertRaisesRegex(SystemExit, 'readback differs'):
             self.update()
+        self.assertIsNone(self.play.edit)
+
+    def test_matching_listing_is_not_submitted(self):
+        self.update()
+        self.play.calls.clear()
+        self.update()
+        self.assertFalse(any(':commit' in path for _, path, _, _ in self.play.calls))
         self.assertIsNone(self.play.edit)

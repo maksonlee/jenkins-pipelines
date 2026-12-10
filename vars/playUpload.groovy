@@ -15,14 +15,16 @@
 
 def call(Map cfg) {
     if (cfg.listingDraft) {
-        if (!cfg.packageName || !cfg.metadataRoot || !(cfg.planSha256 ==~ /^[0-9a-f]{64}$/)) {
-            error 'playUpload: draft listing update requires a package, metadata directory and approved plan checksum'
+        if (!cfg.packageName || !cfg.metadataRoot || !(cfg.planSha256 ==~ /^[0-9a-f]{64}$/) ||
+            !(cfg.listingDraft.operation in ['validate', 'submit'])) {
+            error 'playUpload: listing requires a package, metadata directory, approved plan checksum and explicit operation'
         }
         withEnv([
             "PLAY_PACKAGE_NAME=${cfg.packageName}",
             "PLAY_DRAFT_VERSION_CODE=${cfg.listingDraft.versionCode}",
             "PLAY_DRAFT_AAB_SHA256=${cfg.listingDraft.sha256}",
             "PLAY_LISTING_INTERNAL_STATUS=${cfg.listingDraft.status}",
+            "PLAY_LISTING_OPERATION=${cfg.listingDraft.operation}",
             "PLAY_METADATA_ROOT=${cfg.metadataRoot}",
             "PLAY_LISTING_PLAN_SHA256=${cfg.planSha256}"
         ]) {

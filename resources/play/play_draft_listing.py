@@ -86,7 +86,7 @@ def plan_bytes(root: pathlib.Path) -> bytes:
     return (json.dumps(plan(root), ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode('utf-8')
 
 
-def verify_release(token: str, edit_url: str, version: str, sha256: str, status: str, validate_only: bool) -> dict:
+def verify_release(token: str, edit_url: str, version: str, sha256: str, status: str, only_internal_draft: bool) -> dict:
     tracks = sorted(play_api.request_json('GET', edit_url + '/tracks', token=token).get('tracks', []),
                     key=lambda track: track['track'])
     internal = play_api.request_json('GET', edit_url + '/tracks/internal', token=token)
@@ -97,7 +97,7 @@ def verify_release(token: str, edit_url: str, version: str, sha256: str, status:
           f'detail={release_summary(direct_releases)}, requested {status} versionCode={version}.')
     other_tracks = [track for track in tracks if track['track'] != 'internal' and track.get('releases')]
     if other_tracks:
-        if not validate_only:
+        if only_internal_draft:
             raise SystemExit('A Play release exists outside the Internal track')
         for track in other_tracks:
             track_name = track['track'] if track['track'] in {'alpha', 'beta', 'production'} else 'custom'
@@ -108,14 +108,14 @@ def verify_release(token: str, edit_url: str, version: str, sha256: str, status:
                             or list(map(str, listed_releases[0].get('versionCodes', []))) not in ([], [version])):
         raise SystemExit('The Play track list conflicts with the verified Internal release')
     bundles = play_api.request_json('GET', edit_url + '/bundles', token=token).get('bundles', [])
-    if not validate_only and len(bundles) != 1:
+    if only_internal_draft and len(bundles) != 1:
         raise SystemExit('Expected exactly one existing App Bundle')
     expected_bundles = [bundle for bundle in bundles if str(bundle.get('versionCode')) == version]
     if len(expected_bundles) != 1:
         raise SystemExit('Expected exactly one App Bundle for the approved Internal version')
     verify_play_bundle(expected_bundles[0], version, sha256)
     apks = play_api.request_json('GET', edit_url + '/apks', token=token).get('apks', [])
-    if apks and not validate_only:
+    if apks and only_internal_draft:
         raise SystemExit('An APK exists outside the approved App Bundle')
     return {'tracks': tracks, 'internal': internal,
             'bundles': sorted(bundles, key=lambda bundle: str(bundle['versionCode'])),
@@ -166,11 +166,12 @@ def report_listing(state: dict, approved: dict, label: str) -> None:
         print(f'Play {label} {locale}: {text_fields}; approved description links={link_state}; {images}.')
 
 
-def report_internal_lifecycle(token: str, base: str, version: str) -> None:
+def report_lifecycle(token: str, base: str, track: str, version: str) -> None:
+    track_label = track if track in {'internal', 'alpha', 'beta', 'production'} else 'custom'
     try:
-        response = play_api.request_json('GET', base + '/tracks/internal/releases', token=token)
+        response = play_api.request_json('GET', base + f'/tracks/{play_api.quote(track)}/releases', token=token)
     except (OSError, SystemExit):
-        print('Play Internal release lifecycle is unavailable from the releases endpoint.')
+        print(f'Play {track_label} release lifecycle is unavailable from the releases endpoint.')
         return
     lifecycle_states = {
         'RELEASE_LIFECYCLE_STATE_DRAFT', 'RELEASE_LIFECYCLE_STATE_NOT_SENT_FOR_REVIEW',
@@ -179,7 +180,7 @@ def report_internal_lifecycle(token: str, base: str, version: str) -> None:
     }
     states = {row.get('releaseLifecycleState') for row in response.get('releases', [])
               if any(str(artifact.get('versionCode')) == version for artifact in row.get('activeArtifacts', []))}
-    print(f'Play Internal versionCode {version} lifecycle: {", ".join(sorted(states & lifecycle_states)) or "unavailable"}.')
+    print(f'Play {track_label} versionCode {version} lifecycle: {", ".join(sorted(states & lifecycle_states)) or "unavailable"}.')
 
 
 def update_listing(token: str, edit_url: str, upload_edit_url: str, existing: dict, approved: dict,
@@ -242,9 +243,11 @@ def update_listing(token: str, edit_url: str, upload_edit_url: str, existing: di
 
 
 def run(service_path: str, package: str, version: str, sha256: str, root: pathlib.Path,
-        approved_digest: str, status: str = 'draft', validate_only: bool = False) -> None:
-    if status not in {'draft', 'completed'} or (status == 'completed' and not validate_only):
-        raise SystemExit('A completed Internal release supports temporary listing validation only')
+        approved_digest: str, status: str = 'draft', operation: str = 'validate') -> None:
+    if status not in {'draft', 'completed'} or operation not in {'validate', 'submit'}:
+        raise SystemExit('Expected Internal status draft or completed and listing operation validate or submit')
+    validate_only = operation == 'validate'
+    only_internal_draft = status == 'draft' and not validate_only
     prepared = plan_bytes(root)
     if digest(prepared) != approved_digest:
         raise SystemExit('Play listing files differ from the approved plan')
@@ -252,25 +255,28 @@ def run(service_path: str, package: str, version: str, sha256: str, root: pathli
     token = play_api.access_token(play_api.load_service(service_path))
     base = play_api.app_url(package)
     if validate_only:
-        report_internal_lifecycle(token, base, version)
+        report_lifecycle(token, base, 'internal', version)
     edit_id = play_api.quote(play_api.request_json('POST', base + '/edits', token=token)['id'])
     edit_url = base + f'/edits/{edit_id}'
     committed = False
     try:
         existing = listing_state(token, edit_url, approved)
         report_listing(existing, approved, 'before')
-        baseline = verify_release(token, edit_url, version, sha256, status, validate_only)
+        baseline = verify_release(token, edit_url, version, sha256, status, only_internal_draft)
         target = update_listing(token, edit_url, play_api.upload_url(package) + f'/edits/{edit_id}',
                                 existing, approved, root, validate_only)
         if listing_state(token, edit_url, approved) != target:
             raise SystemExit('Listing edit does not match the approved data')
-        if verify_release(token, edit_url, version, sha256, status, validate_only) != baseline:
+        if verify_release(token, edit_url, version, sha256, status, only_internal_draft) != baseline:
             raise SystemExit('Play tracks, release notes or artifacts changed within the listing edit')
         if validate_only or target != existing:
             play_api.request_json('POST', edit_url + ':validate', token=token)
         if not validate_only and target != existing:
             play_api.request_json('POST', edit_url + ':commit' + COMMIT_QUERY, token=token)
             committed = True
+            print('Play accepted the listing commit. Changes queued in Play Console are also sent for review.')
+        if not validate_only and not committed:
+            print('The approved listing already matched Play. No edit was committed.')
         if validate_only:
             report_listing(target, approved, 'validated')
     finally:
@@ -287,12 +293,23 @@ def run(service_path: str, package: str, version: str, sha256: str, root: pathli
     edit = play_api.request_json('POST', base + '/edits', token=token)
     read_url = base + '/edits/' + play_api.quote(edit['id'])
     try:
-        if verify_release(token, read_url, version, sha256, status, validate_only) != baseline:
-            raise SystemExit('Play tracks, release notes or artifacts changed during listing update')
-        if listing_state(token, read_url, approved) != (existing if validate_only else target):
+        readback = listing_state(token, read_url, approved)
+        report_listing(readback, approved, 'readback')
+        if readback != (existing if validate_only else target):
             raise SystemExit('Google Play readback differs from the verified listing edit')
+        after = verify_release(token, read_url, version, sha256, status, only_internal_draft)
     finally:
         play_api.request_json('DELETE', read_url, token=token)
+    if not validate_only:
+        report_lifecycle(token, base, 'internal', version)
+        active_tracks = {track['track']: track['releases'] for track in after['tracks']
+                         if track['track'] != 'internal' and track.get('releases')}
+        for track, releases in active_tracks.items():
+            versions = {value for _, values in release_summary(releases) for value in values if value.isdecimal()}
+            for track_version in sorted(versions):
+                report_lifecycle(token, base, track, track_version)
+    if after != baseline:
+        raise SystemExit('Play tracks, release notes or artifacts changed during listing update')
     print(f'Play verified {package} Internal {status} versionCode {version}, AAB SHA-256 {sha256}.')
     result = ('validated both listings and confirmed the previous committed state in a fresh edit'
               if validate_only else 'verified both committed listings, support contact, icons and image digests')
@@ -303,9 +320,9 @@ def run(service_path: str, package: str, version: str, sha256: str, root: pathli
 if __name__ == '__main__':
     if len(sys.argv) == 3 and sys.argv[1] == 'plan':
         sys.stdout.buffer.write(plan_bytes(pathlib.Path(sys.argv[2])))
-    elif len(sys.argv) == 9 and sys.argv[1] == 'apply':
-        _, _, service_path, package, version, sha256, metadata_root, approved_digest, status = sys.argv
+    elif len(sys.argv) == 10 and sys.argv[1] == 'apply':
+        _, _, service_path, package, version, sha256, metadata_root, approved_digest, status, operation = sys.argv
         run(service_path, package, version, sha256, pathlib.Path(metadata_root), approved_digest,
-            status=status, validate_only=status == 'completed')
+            status=status, operation=operation)
     else:
-        raise SystemExit('Use plan METADATA_ROOT or apply SERVICE_JSON PACKAGE VERSION SHA256 METADATA_ROOT PLAN_SHA256 STATUS')
+        raise SystemExit('Use plan METADATA_ROOT or apply SERVICE_JSON PACKAGE VERSION SHA256 METADATA_ROOT PLAN_SHA256 STATUS OPERATION')
