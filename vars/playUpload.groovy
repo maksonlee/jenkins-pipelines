@@ -10,7 +10,7 @@
 //                      the caller has already written that file
 //   metadataRoot       a src/main/play directory whose store listing goes into the same edit; empty sends none
 //   verifyInternalDraft   check initial app state in the upload edit and read back the Internal draft
-//   listingDraft, planSha256, metadataRoot, packageName   update metadata only for the specified existing draft
+//   listingDraft, planSha256, metadataRoot, packageName   listing operation for the specified existing Internal release
 // Every value is passed explicitly: a job's first build has no parameter environment variables.
 
 def call(Map cfg) {
@@ -22,6 +22,7 @@ def call(Map cfg) {
             "PLAY_PACKAGE_NAME=${cfg.packageName}",
             "PLAY_DRAFT_VERSION_CODE=${cfg.listingDraft.versionCode}",
             "PLAY_DRAFT_AAB_SHA256=${cfg.listingDraft.sha256}",
+            "PLAY_LISTING_INTERNAL_STATUS=${cfg.listingDraft.status}",
             "PLAY_METADATA_ROOT=${cfg.metadataRoot}",
             "PLAY_LISTING_PLAN_SHA256=${cfg.planSha256}"
         ]) {

@@ -192,19 +192,22 @@ verified Internal draft mode.
 | `android/gst-stream-wall/release` | own Jenkinsfile (Rust/GStreamer image, upload, promotion and listing modes) |
 | `android/cloud-cost-widgets/release` | own Jenkinsfile and Play tools (one form factor per internal release; alpha-status, internal-preflight, internal-submit and production-submit modes) |
 
-### Update listings for an existing Internal draft
+### Prepare listings for an existing Internal release
 
 A project with `updateDraftListing: true` offers the `listing` selection in `PLAY_TRACK`. Select it
 with an explicit `GIT_REF` and `PLAY_RELEASE_STATUS=draft` for a listing-only update of the existing
-Internal draft. The job validates and archives a JSON plan with the support email, descriptions,
-and each graphic's dimensions and SHA-256. Enable `PUBLISH_TO_PLAY` to request the update. At the
-first input, provide the existing draft's verified version code and bundle checksum. Final approval
-names the package, source revision, current draft version and bundle checksum, and the listing plan checksum.
+Internal release. The job validates and archives a JSON plan with the support email, descriptions,
+and each graphic's dimensions and SHA-256. Enable `PUBLISH_TO_PLAY` to request the prepared operation.
+At the first input, give the existing release's track status, verified version code and bundle
+checksum. Final approval names the package, source revision, status, version, bundle checksum and
+listing plan checksum.
 
 Keep the public address in `<module>/src/main/play/contact-email.txt`. An optional `contact-website.txt`
 can fill the contact website when it is empty. Under each configured
 listing locale, keep one RGB PNG in `graphics/feature-graphic/` and two through eight RGB PNGs in
 `graphics/phone-screenshots/`, ordered by filename. The job checks both `en-US` and `zh-TW`.
 It adds missing approved images in order and stops if a preexisting image set or contact email differs.
-The committed edit is independently read back and checked against the listing plan and the original
+For a `completed` release, the job validates a temporary edit, discards it and opens a fresh edit to
+verify the existing Play state. Use Play Console to save changes separately from sending them for
+review. For a `draft` release, the committed edit is independently read back against the listing plan and original
 track, release notes, and AAB. The formal privacy policy declaration is managed in Play Console App content.

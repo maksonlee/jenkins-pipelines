@@ -62,6 +62,9 @@ class Play:
             return {}
         if path == '/edits/id:validate' and method == 'POST':
             return {}
+        if path == '/tracks/internal/releases' and method == 'GET':
+            return {'releases': [{'activeArtifacts': [{'versionCode': 1}],
+                                  'releaseLifecycleState': 'RELEASE_LIFECYCLE_STATE_PUBLISHED'}]}
         if path.startswith('/edits/id'):
             path = path.removeprefix('/edits/id')
             if method == 'GET':
@@ -74,6 +77,9 @@ class Play:
                 row = next(row for row in self.edit['/listings']['listings'] if row['language'] == locale)
                 row.update(data)
                 return row
+            if method == 'PUT' and path.startswith('/listings/'):
+                self.edit['/listings']['listings'].append(data)
+                return data
             if method == 'POST' and path.endswith('?uploadType=media'):
                 path = path.removesuffix('?uploadType=media')
                 row = {'sha256': self.b64(publish.digest(data))}
@@ -177,10 +183,51 @@ class DraftListingTest(unittest.TestCase):
 
     def test_dedicated_track_status_mismatch_protects_the_live_release(self):
         self.play.committed['/tracks/internal']['releases'][0]['status'] = 'completed'
-        with self.assertRaisesRegex(SystemExit, 'does not match the approved draft'):
+        with self.assertRaisesRegex(SystemExit, 'does not match the approved status and version'):
             self.update()
         self.assertTrue(all(method != 'PATCH' and ':commit' not in path for method, path, _, _ in self.play.calls))
         self.assertIsNone(self.play.edit)
+
+    def test_completed_release_validates_and_discards_even_if_approved_listing_is_missing(self):
+        self.play.committed['/tracks/internal']['releases'][0]['status'] = 'completed'
+        self.play.committed['/tracks']['tracks'][1]['releases'][0]['status'] = 'completed'
+        self.play.committed['/listings']['listings'] = [
+            row for row in self.play.committed['/listings']['listings'] if row['language'] != 'zh-TW'
+        ]
+        original = copy.deepcopy(self.play.committed)
+        publish.run('ci.json', PACKAGE, '1', BUNDLE, self.root, self.plan_digest, 'completed', True)
+        self.assertEqual(self.play.committed, original)
+        calls = [(method, path) for method, path, _, _ in self.play.calls]
+        self.assertIn(('PUT', '/edits/id/listings/zh-TW'), calls)
+        self.assertIn(('POST', '/edits/id:validate'), calls)
+        self.assertIn(('GET', '/tracks/internal/releases'), calls)
+        self.assertEqual(calls.count(('DELETE', '/edits/id')), 2)
+        self.assertFalse(any(':commit' in path for _, path in calls))
+        self.assertIsNone(self.play.edit)
+
+    def test_completed_release_cannot_enter_commit_mode(self):
+        with self.assertRaisesRegex(SystemExit, 'temporary listing validation only'):
+            publish.run('ci.json', PACKAGE, '1', BUNDLE, self.root, self.plan_digest, 'completed')
+        self.assertEqual(self.play.calls, [])
+
+    def test_draft_commit_does_not_create_a_missing_locale(self):
+        self.play.committed['/listings']['listings'] = [
+            row for row in self.play.committed['/listings']['listings'] if row['language'] != 'zh-TW'
+        ]
+        with self.assertRaisesRegex(SystemExit, 'listing locales to already exist'):
+            self.update()
+        self.assertFalse(any(method in ('PATCH', 'PUT') or ':commit' in path for method, path, _, _ in self.play.calls))
+
+    def test_validation_of_already_matching_listing_writes_no_metadata(self):
+        self.update()
+        self.play.calls.clear()
+        self.play.committed['/tracks/internal']['releases'][0]['status'] = 'completed'
+        self.play.committed['/tracks']['tracks'][1]['releases'][0]['status'] = 'completed'
+        publish.run('ci.json', PACKAGE, '1', BUNDLE, self.root, self.plan_digest, 'completed', True)
+        calls = [(method, path) for method, path, _, _ in self.play.calls]
+        self.assertIn(('POST', '/edits/id:validate'), calls)
+        self.assertFalse(any(method in ('PATCH', 'PUT') or ':commit' in path or 'uploadType=' in path
+                             for method, path in calls))
 
     def test_upload_response_cannot_replace_committed_readback(self):
         self.play.drop_committed_contact = True

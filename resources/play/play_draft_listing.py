@@ -1,4 +1,4 @@
-"""Update app support and graphics for an already verified Internal draft."""
+"""Validate or update app support and graphics for a verified Internal release."""
 
 import base64
 import binascii
@@ -86,7 +86,7 @@ def plan_bytes(root: pathlib.Path) -> bytes:
     return (json.dumps(plan(root), ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode('utf-8')
 
 
-def verify_draft(token: str, edit_url: str, version: str, sha256: str) -> dict:
+def verify_release(token: str, edit_url: str, version: str, sha256: str, status: str) -> dict:
     tracks = sorted(play_api.request_json('GET', edit_url + '/tracks', token=token).get('tracks', []),
                     key=lambda track: track['track'])
     internal = play_api.request_json('GET', edit_url + '/tracks/internal', token=token)
@@ -94,14 +94,14 @@ def verify_draft(token: str, edit_url: str, version: str, sha256: str) -> dict:
     listed_releases = [release for track in tracks if track['track'] == 'internal'
                        for release in track.get('releases', [])]
     print(f'Play Internal release summary: list={release_summary(listed_releases)}, '
-          f'detail={release_summary(direct_releases)}, requested versionCode={version}.')
+          f'detail={release_summary(direct_releases)}, requested {status} versionCode={version}.')
     if any(track['track'] != 'internal' and track.get('releases') for track in tracks):
         raise SystemExit('A Play release exists outside the Internal track')
-    if internal.get('track', 'internal') != 'internal' or release_summary(direct_releases) != [('draft', [version])]:
-        raise SystemExit('The existing Internal release does not match the approved draft version')
-    if listed_releases and (len(listed_releases) != 1 or listed_releases[0].get('status') not in (None, 'draft')
+    if internal.get('track', 'internal') != 'internal' or release_summary(direct_releases) != [(status, [version])]:
+        raise SystemExit('The existing Internal release does not match the approved status and version')
+    if listed_releases and (len(listed_releases) != 1 or listed_releases[0].get('status') not in (None, status)
                             or list(map(str, listed_releases[0].get('versionCodes', []))) not in ([], [version])):
-        raise SystemExit('The Play track list conflicts with the verified Internal draft')
+        raise SystemExit('The Play track list conflicts with the verified Internal release')
     bundles = play_api.request_json('GET', edit_url + '/bundles', token=token).get('bundles', [])
     if len(bundles) != 1:
         raise SystemExit('Expected exactly one existing App Bundle')
@@ -121,19 +121,54 @@ def release_summary(releases: list) -> list:
 
 def listing_state(token: str, edit_url: str, approved: dict) -> dict:
     details = play_api.request_json('GET', edit_url + '/details', token=token)
-    listings = play_api.request_json('GET', edit_url + '/listings', token=token).get('listings', [])
+    rows = play_api.request_json('GET', edit_url + '/listings', token=token).get('listings', [])
+    listings = {row['language']: row for row in rows}
     images = {}
     for locale, image_types in approved['images'].items():
         images[locale] = {}
         for image_type in (*image_types, 'icon'):
             path = f'/listings/{locale}/{image_type}'
-            rows = play_api.request_json('GET', edit_url + path, token=token).get('images', [])
+            rows = (play_api.request_json('GET', edit_url + path, token=token).get('images', [])
+                    if locale in listings else [])
             images[locale][image_type] = [image_digest(row.get('sha256', '')) for row in rows]
-    return {'details': details, 'listings': {row['language']: row for row in listings}, 'images': images}
+    return {'details': details, 'listings': listings, 'images': images}
+
+
+def report_listing(state: dict, approved: dict, label: str) -> None:
+    details = state['details']
+    default = details.get('defaultLanguage')
+    print(f'Play {label} default listing language: {default if default in LOCALES else "other or unset"}.')
+    for field, expected in approved['details'].items():
+        current = details.get(field)
+        summary = 'matches plan' if current == expected else ('different' if current else 'missing')
+        print(f'Play {label} {field}: {summary}.')
+    for locale, listing in approved['listings'].items():
+        current = state['listings'].get(locale, {})
+        text_fields = ', '.join(
+            f'{key}={"matches plan" if current.get(key) == value else ("different" if current.get(key) else "missing")}'
+            for key, value in listing.items() if key != 'language')
+        images = ', '.join(f'{kind}={len(rows)}' for kind, rows in state['images'][locale].items())
+        print(f'Play {label} {locale}: {text_fields}; {images}.')
+
+
+def report_internal_lifecycle(token: str, base: str, version: str) -> None:
+    try:
+        response = play_api.request_json('GET', base + '/tracks/internal/releases', token=token)
+    except (OSError, SystemExit):
+        print('Play Internal release lifecycle is unavailable from the releases endpoint.')
+        return
+    lifecycle_states = {
+        'RELEASE_LIFECYCLE_STATE_DRAFT', 'RELEASE_LIFECYCLE_STATE_NOT_SENT_FOR_REVIEW',
+        'RELEASE_LIFECYCLE_STATE_IN_REVIEW', 'RELEASE_LIFECYCLE_STATE_APPROVED_NOT_PUBLISHED',
+        'RELEASE_LIFECYCLE_STATE_NOT_APPROVED', 'RELEASE_LIFECYCLE_STATE_PUBLISHED',
+    }
+    states = {row.get('releaseLifecycleState') for row in response.get('releases', [])
+              if any(str(artifact.get('versionCode')) == version for artifact in row.get('activeArtifacts', []))}
+    print(f'Play Internal versionCode {version} lifecycle: {", ".join(sorted(states & lifecycle_states)) or "unavailable"}.')
 
 
 def update_listing(token: str, edit_url: str, upload_edit_url: str, existing: dict, approved: dict,
-                   root: pathlib.Path) -> dict:
+                   root: pathlib.Path, validate_only: bool) -> dict:
     expected_details = dict(existing['details'])
     for field, value in approved['details'].items():
         if expected_details.get(field) and expected_details[field] != value:
@@ -152,22 +187,29 @@ def update_listing(token: str, edit_url: str, upload_edit_url: str, existing: di
             expected_images[locale][image_type] = hashes
 
     expected_listings = dict(existing['listings'])
-    if any(locale not in expected_listings for locale in approved['listings']):
+    if not validate_only and any(locale not in expected_listings for locale in approved['listings']):
         raise SystemExit('Expected both approved Play listing locales to already exist')
+    for locale, listing in approved['listings'].items():
+        current = expected_listings.get(locale, {})
+        for field in ('title', 'shortDescription'):
+            if current.get(field) != listing[field] and (not validate_only or current.get(field)):
+                raise SystemExit(f'The existing {locale} title or short description differs from the approved listing')
     details_patch = {key: value for key, value in expected_details.items()
                      if existing['details'].get(key) != value}
     if details_patch:
         play_api.request_json('PATCH', edit_url + '/details', token=token, data=details_patch)
 
     for locale, listing in approved['listings'].items():
-        current = expected_listings[locale]
-        if any(current.get(field) != listing[field] for field in ('title', 'shortDescription')):
-            raise SystemExit(f'The existing {locale} title or short description differs from the approved listing')
-        description = listing['fullDescription']
-        if current.get('fullDescription') != description:
-            patch = {'fullDescription': description}
-            play_api.request_json('PATCH', edit_url + f'/listings/{locale}', token=token, data=patch)
-            expected_listings[locale] = {**current, **patch}
+        locale_url = edit_url + f'/listings/{locale}'
+        if locale not in expected_listings:
+            expected_listings[locale] = {'language': locale, **listing}
+            play_api.request_json('PUT', locale_url, token=token, data=expected_listings[locale])
+        else:
+            current = expected_listings[locale]
+            patch = {field: value for field, value in listing.items() if current.get(field) != value}
+            if patch:
+                play_api.request_json('PATCH', locale_url, token=token, data=patch)
+                expected_listings[locale] = {**current, **patch}
 
         for image_type, assets in approved['images'][locale].items():
             count = len(existing['images'][locale][image_type])
@@ -184,53 +226,71 @@ def update_listing(token: str, edit_url: str, upload_edit_url: str, existing: di
     return {'details': expected_details, 'listings': expected_listings, 'images': expected_images}
 
 
-def run(service_path: str, package: str, version: str, sha256: str, root: pathlib.Path, approved_digest: str) -> None:
+def run(service_path: str, package: str, version: str, sha256: str, root: pathlib.Path,
+        approved_digest: str, status: str = 'draft', validate_only: bool = False) -> None:
+    if status not in {'draft', 'completed'} or (status == 'completed' and not validate_only):
+        raise SystemExit('A completed Internal release supports temporary listing validation only')
     prepared = plan_bytes(root)
     if digest(prepared) != approved_digest:
         raise SystemExit('Play listing files differ from the approved plan')
     approved = json.loads(prepared)
     token = play_api.access_token(play_api.load_service(service_path))
     base = play_api.app_url(package)
+    if validate_only:
+        report_internal_lifecycle(token, base, version)
     edit_id = play_api.quote(play_api.request_json('POST', base + '/edits', token=token)['id'])
     edit_url = base + f'/edits/{edit_id}'
     committed = False
     try:
-        baseline = verify_draft(token, edit_url, version, sha256)
         existing = listing_state(token, edit_url, approved)
+        report_listing(existing, approved, 'before')
+        baseline = verify_release(token, edit_url, version, sha256, status)
         target = update_listing(token, edit_url, play_api.upload_url(package) + f'/edits/{edit_id}',
-                                existing, approved, root)
+                                existing, approved, root, validate_only)
         if listing_state(token, edit_url, approved) != target:
             raise SystemExit('Listing edit does not match the approved data')
-        if target != existing:
+        if verify_release(token, edit_url, version, sha256, status) != baseline:
+            raise SystemExit('Play tracks, release notes or bundle changed within the listing edit')
+        if validate_only or target != existing:
             play_api.request_json('POST', edit_url + ':validate', token=token)
+        if not validate_only and target != existing:
             play_api.request_json('POST', edit_url + ':commit' + COMMIT_QUERY, token=token)
             committed = True
+        if validate_only:
+            report_listing(target, approved, 'validated')
     finally:
         if not committed:
+            failed = sys.exc_info()[0] is not None
             try:
                 play_api.request_json('DELETE', edit_url, token=token)
+                print('Play discarded the temporary listing edit.')
             except (SystemExit, OSError) as error:
+                if not failed:
+                    raise
                 print(f'Unable to discard the temporary listing edit: {error}', file=sys.stderr)
 
     edit = play_api.request_json('POST', base + '/edits', token=token)
     read_url = base + '/edits/' + play_api.quote(edit['id'])
     try:
-        if verify_draft(token, read_url, version, sha256) != baseline:
+        if verify_release(token, read_url, version, sha256, status) != baseline:
             raise SystemExit('Play tracks, release notes or bundle changed during listing update')
-        if listing_state(token, read_url, approved) != target:
+        if listing_state(token, read_url, approved) != (existing if validate_only else target):
             raise SystemExit('Google Play readback differs from the verified listing edit')
     finally:
         play_api.request_json('DELETE', read_url, token=token)
-    print(f'Play verified {package} Internal draft versionCode {version}, AAB SHA-256 {sha256}.')
-    print(f'Play verified both listings, support contact, existing icons and all approved image digests. '
+    print(f'Play verified {package} Internal {status} versionCode {version}, AAB SHA-256 {sha256}.')
+    result = ('validated both listings and confirmed the previous committed state in a fresh edit'
+              if validate_only else 'verified both committed listings, support contact, icons and image digests')
+    print(f'Play {result}. '
           f'Listing plan SHA-256 {approved_digest}.')
 
 
 if __name__ == '__main__':
     if len(sys.argv) == 3 and sys.argv[1] == 'plan':
         sys.stdout.buffer.write(plan_bytes(pathlib.Path(sys.argv[2])))
-    elif len(sys.argv) == 8 and sys.argv[1] == 'apply':
-        _, _, service_path, package, version, sha256, metadata_root, approved_digest = sys.argv
-        run(service_path, package, version, sha256, pathlib.Path(metadata_root), approved_digest)
+    elif len(sys.argv) == 9 and sys.argv[1] == 'apply':
+        _, _, service_path, package, version, sha256, metadata_root, approved_digest, status = sys.argv
+        run(service_path, package, version, sha256, pathlib.Path(metadata_root), approved_digest,
+            status=status, validate_only=status == 'completed')
     else:
-        raise SystemExit('Use plan METADATA_ROOT or apply SERVICE_JSON PACKAGE VERSION SHA256 METADATA_ROOT PLAN_SHA256')
+        raise SystemExit('Use plan METADATA_ROOT or apply SERVICE_JSON PACKAGE VERSION SHA256 METADATA_ROOT PLAN_SHA256 STATUS')

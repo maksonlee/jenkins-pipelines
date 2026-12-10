@@ -33,7 +33,7 @@ def call(Map cfg) {
                 description: config.updateDraftListing ? 'Apply the selected Play operation after manual approval' :
                     'Upload the verified AAB to Google Play after a manual approval')
             choice(name: 'PLAY_TRACK', choices: config.tracks + (config.updateDraftListing ? ['listing'] : []),
-                description: config.updateDraftListing ? 'Google Play track or listing-only update of the existing Internal draft' :
+                description: config.updateDraftListing ? 'Google Play track or listing operation for the existing Internal release' :
                     'Google Play API track ID')
             choice(name: 'PLAY_RELEASE_STATUS', choices: config.releaseStatuses, description: 'Google Play release status')
         }
@@ -189,21 +189,25 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                 }
             }
 
-            stage('Identify existing Play draft') {
+            stage('Identify existing Play release') {
                 when { expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'listing' } }
                 options { timeout(time: config.approvalTimeoutMinutes, unit: 'MINUTES') }
                 steps {
                     script {
-                        def target = input(id: 'IdentifyDraft', message: "Identify the verified existing Internal draft for ${config.packageName}.",
+                        def target = input(id: 'IdentifyRelease', message: "Identify the verified existing Internal release for ${config.packageName}.",
                             parameters: [
-                                string(name: 'DRAFT_VERSION_CODE', description: 'VersionCode from the verified Play draft'),
-                                string(name: 'DRAFT_AAB_SHA256', description: 'SHA-256 of its signed App Bundle')
+                                string(name: 'VERSION_CODE', description: 'VersionCode from the verified Internal release'),
+                                string(name: 'AAB_SHA256', description: 'SHA-256 of its signed App Bundle'),
+                                choice(name: 'INTERNAL_STATUS', choices: ['draft', 'completed'],
+                                    description: 'Existing release status. Completed releases only support temporary review-free validation.')
                             ])
-                        if (!(target.DRAFT_VERSION_CODE ==~ /^[1-9][0-9]*$/) || !(target.DRAFT_AAB_SHA256 ==~ /^[0-9a-f]{64}$/)) {
-                            error 'Listing updates require an existing versionCode and AAB SHA-256 to verify'
+                        if (!(target.VERSION_CODE ==~ /^[1-9][0-9]*$/) || !(target.AAB_SHA256 ==~ /^[0-9a-f]{64}$/) ||
+                            !(target.INTERNAL_STATUS in ['draft', 'completed'])) {
+                            error 'Listing operations require the existing Internal status, versionCode and AAB SHA-256'
                         }
-                        env.PLAY_LISTING_VERSION_CODE = target.DRAFT_VERSION_CODE
-                        env.PLAY_LISTING_AAB_SHA256 = target.DRAFT_AAB_SHA256
+                        env.PLAY_LISTING_VERSION_CODE = target.VERSION_CODE
+                        env.PLAY_LISTING_AAB_SHA256 = target.AAB_SHA256
+                        env.PLAY_LISTING_INTERNAL_STATUS = target.INTERNAL_STATUS
                     }
                 }
             }
@@ -212,9 +216,15 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                 when { expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'listing' } }
                 options { timeout(time: config.approvalTimeoutMinutes, unit: 'MINUTES') }
                 steps {
-                    input message: "Update support contact, descriptions and graphics for ${config.packageName} " +
-                        "Internal draft versionCode ${env.PLAY_LISTING_VERSION_CODE}, AAB SHA-256 ${env.PLAY_LISTING_AAB_SHA256}, " +
-                        "from ${env.RELEASE_COMMIT}, listing plan SHA-256 ${env.PLAY_LISTING_PLAN_SHA256}?"
+                    script {
+                        def operation = env.PLAY_LISTING_INTERNAL_STATUS == 'completed' ?
+                            'Validate support contact, descriptions and graphics in a temporary edit without committing or sending for review' :
+                            'Update support contact, descriptions and graphics'
+                        input message: "${operation} for ${config.packageName} " +
+                            "Internal release status ${env.PLAY_LISTING_INTERNAL_STATUS}, versionCode ${env.PLAY_LISTING_VERSION_CODE}, " +
+                            "AAB SHA-256 ${env.PLAY_LISTING_AAB_SHA256}, from ${env.RELEASE_COMMIT}, " +
+                            "listing plan SHA-256 ${env.PLAY_LISTING_PLAN_SHA256}?"
+                    }
                 }
             }
 
@@ -229,7 +239,8 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                         playUpload(
                             packageName: config.packageName,
                             metadataRoot: "${config.module}/src/main/play",
-                            listingDraft: [versionCode: env.PLAY_LISTING_VERSION_CODE, sha256: env.PLAY_LISTING_AAB_SHA256],
+                            listingDraft: [versionCode: env.PLAY_LISTING_VERSION_CODE, sha256: env.PLAY_LISTING_AAB_SHA256,
+                                status: env.PLAY_LISTING_INTERNAL_STATUS],
                             planSha256: env.PLAY_LISTING_PLAN_SHA256
                         )
                     }
