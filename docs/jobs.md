@@ -134,6 +134,22 @@ metadata in every mode. It archives the candidate identity and pipeline commit. 
 origin modes prompt for approval without using an executor. The approval shows the target
 hostname and exact bundle identity. See the [IP Location origin runbook](../Jenkinsfile/web/ip-location/deploy/README.md).
 
+### Taiwan Weather
+
+`web/taiwan-weather/ci` builds the Rust publisher from a commit on `main`. The Rust
+format, lint and native tests and the static Linux ARM64 build run with container
+networking disabled after fetching locked dependencies. QEMU exercises the ARM64
+library tests and the stripped publisher's sample replay before CI archives and
+fingerprints the package and its checksum.
+After creating the jobs, start CI once to prime the repository checkout and
+connect the private repository to the signed push webhook.
+
+`web/taiwan-weather/deploy` verifies a successful CI build using its number, full
+source commit and archive SHA-256. The Jenkins input for origin changes shows the
+same identifiers and the destination. The weather collector reads its CWA
+credential from the protected origin configuration. See the [Taiwan Weather origin
+runbook](../Jenkinsfile/web/taiwan-weather/deploy/README.md).
+
 ## Helpers for jobs with their own Jenkinsfile
 
 A job that cannot use one of the pipeline steps still takes the common parts from the library instead of copying

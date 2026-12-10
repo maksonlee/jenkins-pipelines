@@ -29,6 +29,7 @@ def projects = [
     [folder: 'web/hongyu-portal', roles: ['ci'], repo: 'hongyu-portal', type: 'web'],
     [folder: 'web/veil-backend', roles: ['ci'], repo: 'veil-backend', type: 'web'],
     [folder: 'web/ip-location', roles: ['ci', 'release'], repo: 'ip-location', type: 'web'],
+    [folder: 'web/taiwan-weather', roles: ['ci'], repo: 'taiwan-weather', type: 'web'],
     [folder: 'web/piano-practice', roles: ['ci'], repo: 'piano-practice', type: 'web'],
     [folder: 'web/typing-practice', roles: ['ci'], repo: 'typing-practice', type: 'web'],
     // The folder only: its deploy job is a standalone job below, and the Android app lives in flutter/share-notes.
@@ -48,6 +49,7 @@ def descriptions = [
 def jobDescriptions = [
     'web/ip-location/ci': 'Rust and browser checks for the reviewed IP Location default branch, triggered by GitHub pushes.',
     'web/ip-location/release': 'Manual Linux arm64 IP Location release. Builds, smoke-tests, archives and fingerprints a release bundle.',
+    'web/taiwan-weather/ci': 'Rust publisher tests and a verified Linux ARM64 release archive for maksonlee/taiwan-weather. Triggered by GitHub pushes.',
     'android/veil-android/release': 'Manual Google Play release for maksonlee/veil-android with its own Jenkinsfile: unsigned bundle, signing outside Gradle, verification, then a manual approval before the upload.',
     'android/termstay/release': 'Manual Google Play release for the Android client of maksonlee/termstay with its own Jenkinsfile: the repository release script builds and signs, then a manual approval before it publishes.',
     'web/piano-practice/ci': 'CI for maksonlee/piano-practice: builds and tests the site and archives the release bundle. Triggered by GitHub pushes.',
@@ -66,6 +68,7 @@ def standaloneJobs = [
     [job: 'unity/math-runner-play-internal', description: 'Publishes a verified Math Runner AAB from the build job to Google Play Internal testing after a manual approval.'],
     [job: 'web/piano-practice/deploy', description: 'Manual deployment of a piano-practice CI release bundle to the piano-practice origin: verify-only, stage-only or activate-production.'],
     [job: 'web/ip-location/deploy', description: 'Manual IP Location deployment of a verified ARM64 release artifact after approval.'],
+    [job: 'web/taiwan-weather/deploy', description: 'Manual Taiwan Weather deployment of an exact successful CI artifact after approval.'],
     [job: 'backstage/homelab-backstage-main-ci', description: 'CI for maksonlee/homelab-backstage: builds the image and pushes it to Harbor. Triggered by GitHub pushes.'],
     [job: 'web/hongyu-portal/deploy', description: 'Manual deployment of maksonlee/hongyu-portal to its origin: verify-only, stage-only or activate-production.'],
     [job: 'web/share-notes/deploy', description: 'Manual deployment of the maksonlee/share-notes web app to its origin: verify-only, stage-only or activate-production.'],

@@ -1,0 +1,153 @@
+def firstRun() {
+    env.BUILD_NUMBER == '1' && !params.CI_BUILD && !params.COMMIT && !params.ARCHIVE_SHA256
+}
+
+def originModes() {
+    ['stage-only', 'commission-origin', 'activate-production']
+}
+
+def applyChanges() {
+    !firstRun() && params.MODE in originModes()
+}
+
+def copyCandidate() {
+    def artifact = "artifacts/taiwan-weather-${env.TW_COMMIT}-arm64.tar.gz"
+    copyArtifacts(projectName: "/${env.CI_JOB}", selector: specific(env.TW_CI_BUILD),
+                  filter: "${artifact},${artifact}.sha256", target: 'incoming', fingerprintArtifacts: true)
+    env.TW_ARCHIVE = "incoming/${artifact}"
+    sh '''#!/usr/bin/env bash
+set -euo pipefail
+artifact=${TW_ARCHIVE##*/}
+actual=$(sha256sum "$TW_ARCHIVE")
+test "${actual%% *}" = "$TW_SHA"
+printf '%s  %s\n' "$TW_SHA" "$artifact" | cmp - "$TW_ARCHIVE.sha256"
+'''
+}
+
+pipeline {
+    agent none
+
+    options {
+        skipDefaultCheckout()
+        timestamps()
+        disableConcurrentBuilds()
+        disableRestartFromStage()
+        timeout(time: 75, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '30', artifactNumToKeepStr: '15'))
+    }
+
+    parameters {
+        choice(name: 'MODE', choices: ['verify-only', 'stage-only', 'commission-origin', 'activate-production'],
+               description: 'Verify an archive, stage a disabled origin with TLS, commission live weather, or activate a release')
+        string(name: 'CI_BUILD', defaultValue: '', trim: true, description: 'Successful web/taiwan-weather/ci build number')
+        string(name: 'COMMIT', defaultValue: '', trim: true, description: 'Full reviewed source commit SHA')
+        string(name: 'ARCHIVE_SHA256', defaultValue: '', trim: true, description: 'Reviewed ARM64 archive SHA-256')
+    }
+
+    environment {
+        CI_JOB = 'web/taiwan-weather/ci'
+        TOOLS = 'pipeline-source/Jenkinsfile/web/taiwan-weather/deploy'
+    }
+
+    stages {
+        stage('Initialize Jenkins parameters') {
+            when { expression { firstRun() } }
+            steps {
+                echo 'Deployment parameters initialized. Select the exact reviewed CI build in Build with Parameters.'
+            }
+        }
+
+        stage('Verify the selected ARM64 archive') {
+            when { beforeAgent true; expression { !firstRun() } }
+            agent { label 'ssh-agent-with-docker' }
+            steps {
+                deleteDir()
+                dir('pipeline-source') {
+                    checkout changelog: false, poll: false, scm: scm
+                }
+                script {
+                    if (!(params.MODE == 'verify-only' || params.MODE in originModes()) ||
+                            !(params.CI_BUILD ==~ /[1-9][0-9]{0,8}/) || !(params.COMMIT ==~ /[0-9a-f]{40}/) ||
+                            !(params.ARCHIVE_SHA256 ==~ /[0-9a-f]{64}/)) {
+                        error('Provide the successful CI build number, full commit and archive SHA-256.')
+                    }
+                    env.TW_MODE = params.MODE
+                    env.TW_CI_BUILD = params.CI_BUILD
+                    env.TW_COMMIT = params.COMMIT
+                    env.TW_SHA = params.ARCHIVE_SHA256
+                    def candidate = timeout(time: 2, unit: 'MINUTES') {
+                        waitForBuild(runId: "${env.CI_JOB}#${env.TW_CI_BUILD}", propagate: false)
+                    }
+                    if (candidate.result != 'SUCCESS' || candidate.number.toString() != env.TW_CI_BUILD) {
+                        error('The selected CI build must have result SUCCESS.')
+                    }
+                    copyCandidate()
+                }
+                sh '''#!/usr/bin/env bash
+set -euo pipefail
+mkdir deploy-evidence
+git -C pipeline-source rev-parse HEAD > deploy-evidence/pipeline-commit.txt
+python3 "$TOOLS/release_ops.py" worker verify-only "$TW_COMMIT" "$TW_SHA" --archive "$TW_ARCHIVE" \
+    | tee deploy-evidence/candidate.json
+'''
+                script {
+                    if (applyChanges()) {
+                        stash name: 'deploy-tools', includes: "${env.TOOLS}/release_ops.py"
+                    }
+                }
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: 'deploy-evidence/*.json,deploy-evidence/*.txt', allowEmptyArchive: true
+                }
+                cleanup {
+                    deleteDir()
+                }
+            }
+        }
+
+        stage('Approve deployment') {
+            when { expression { applyChanges() } }
+            steps {
+                script {
+                    def action = [
+                        'stage-only': 'Install the publisher and disabled systemd units, and provision DNS-01 TLS for the unavailable response.',
+                        'commission-origin': 'Install and verify the live weather services and the dedicated origin TLS.',
+                        'activate-production': 'Activate and verify public HTTPS.',
+                    ][env.TW_MODE]
+                    timeout(time: 30, unit: 'MINUTES') {
+                        input message: "${action} Taiwan Weather Linux ARM64 ${env.TW_MODE} on ubuntu@app.maksonlee.com for " +
+                            "https://taiwan-weather.maksonlee.com. ${env.CI_JOB} #${env.TW_CI_BUILD}, " +
+                            "commit ${env.TW_COMMIT}, archive SHA-256 ${env.TW_SHA}."
+                    }
+                }
+            }
+        }
+
+        stage('Apply and verify deployment') {
+            when { beforeAgent true; expression { applyChanges() } }
+            agent { label 'ssh-agent-with-docker' }
+            steps {
+                deleteDir()
+                unstash 'deploy-tools'
+                script {
+                    copyCandidate()
+                }
+                sh '''#!/usr/bin/env bash
+set -euo pipefail
+mkdir deploy-evidence
+python3 "$TOOLS/release_ops.py" worker "$TW_MODE" "$TW_COMMIT" "$TW_SHA" --archive "$TW_ARCHIVE" \
+    | tee deploy-evidence/deployment.json
+'''
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: 'deploy-evidence/deployment.json', allowEmptyArchive: true
+                }
+                cleanup {
+                    deleteDir()
+                }
+            }
+        }
+    }
+}

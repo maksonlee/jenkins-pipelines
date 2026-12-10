@@ -1,0 +1,54 @@
+@Library('jenkins-shared-lib') _
+
+pipeline {
+    agent { label 'ssh-agent-with-docker' }
+
+    options {
+        skipDefaultCheckout()
+        timestamps()
+        disableConcurrentBuilds()
+        timeout(time: 45, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '30', artifactNumToKeepStr: '10'))
+        copyArtifactPermission('/web/taiwan-weather/deploy')
+    }
+
+    triggers {
+        githubPush()
+    }
+
+    parameters {
+        string(name: 'GIT_REF', defaultValue: 'main', trim: true,
+               description: 'main or a full commit SHA already on main')
+    }
+
+    stages {
+        stage('Checkout reviewed source') {
+            steps {
+                deleteDir()
+                dir('pipeline-source') {
+                    checkout changelog: false, poll: false, scm: scm
+                }
+                script {
+                    env.TW_COMMIT = checkoutReleaseCommit(repo: 'taiwan-weather', branch: 'main',
+                                                          gitRef: params.GIT_REF ?: 'main')
+                }
+            }
+        }
+
+        stage('Check and package the Linux ARM64 publisher') {
+            steps {
+                sh 'bash pipeline-source/Jenkinsfile/web/taiwan-weather/ci/gate.sh'
+                script {
+                    def artifact = "artifacts/taiwan-weather-${env.TW_COMMIT}-arm64.tar.gz"
+                    archiveArtifacts artifacts: "${artifact},${artifact}.sha256", fingerprint: true
+                }
+            }
+        }
+    }
+
+    post {
+        cleanup {
+            deleteDir()
+        }
+    }
+}
