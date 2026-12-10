@@ -89,12 +89,19 @@ def plan_bytes(root: pathlib.Path) -> bytes:
 def verify_draft(token: str, edit_url: str, version: str, sha256: str) -> dict:
     tracks = sorted(play_api.request_json('GET', edit_url + '/tracks', token=token).get('tracks', []),
                     key=lambda track: track['track'])
-    active = [track for track in tracks if track.get('releases')]
-    if len(active) != 1 or active[0]['track'] != 'internal' or len(active[0]['releases']) != 1:
-        raise SystemExit('Expected exactly one Internal release and no releases on other tracks')
-    draft = active[0]['releases'][0]
-    if draft.get('status') != 'draft' or list(map(str, draft.get('versionCodes', []))) != [version]:
+    internal = play_api.request_json('GET', edit_url + '/tracks/internal', token=token)
+    direct_releases = internal.get('releases', [])
+    listed_releases = [release for track in tracks if track['track'] == 'internal'
+                       for release in track.get('releases', [])]
+    print(f'Play Internal release summary: list={release_summary(listed_releases)}, '
+          f'detail={release_summary(direct_releases)}, requested versionCode={version}.')
+    if any(track['track'] != 'internal' and track.get('releases') for track in tracks):
+        raise SystemExit('A Play release exists outside the Internal track')
+    if internal.get('track', 'internal') != 'internal' or release_summary(direct_releases) != [('draft', [version])]:
         raise SystemExit('The existing Internal release does not match the approved draft version')
+    if listed_releases and (len(listed_releases) != 1 or listed_releases[0].get('status') not in (None, 'draft')
+                            or list(map(str, listed_releases[0].get('versionCodes', []))) not in ([], [version])):
+        raise SystemExit('The Play track list conflicts with the verified Internal draft')
     bundles = play_api.request_json('GET', edit_url + '/bundles', token=token).get('bundles', [])
     if len(bundles) != 1:
         raise SystemExit('Expected exactly one existing App Bundle')
@@ -102,7 +109,14 @@ def verify_draft(token: str, edit_url: str, version: str, sha256: str) -> dict:
     apks = play_api.request_json('GET', edit_url + '/apks', token=token).get('apks', [])
     if apks:
         raise SystemExit('An APK exists outside the approved App Bundle')
-    return {'tracks': tracks, 'bundles': bundles}
+    return {'tracks': tracks, 'internal': internal, 'bundles': bundles}
+
+
+def release_summary(releases: list) -> list:
+    statuses = {'draft', 'inProgress', 'halted', 'completed'}
+    return [(row['status'] if row.get('status') in statuses else '(missing or unrecognized)',
+             [value if re.fullmatch(r'[0-9]+', value) else '(invalid)' for value in map(str, row.get('versionCodes', []))])
+            for row in releases]
 
 
 def listing_state(token: str, edit_url: str, approved: dict) -> dict:

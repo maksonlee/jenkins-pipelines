@@ -34,6 +34,7 @@ class Play:
             ] + [{'language': 'fr-FR', 'title': 'Other locale'}]},
         }
         self.committed['/listings']['listings'][0]['fullDescription'] = 'Before update'
+        self.committed['/tracks/internal'] = copy.deepcopy(self.committed['/tracks']['tracks'][1])
         icon = 'cd' * 32
         self.committed['/listings/en-US/icon'] = {'images': [{'sha256': icon.upper()}]}
         first = approved['images']['en-US']['phoneScreenshots'][0]['sha256']
@@ -164,7 +165,19 @@ class DraftListingTest(unittest.TestCase):
 
     def test_existing_production_release_blocks_update(self):
         self.play.committed['/tracks']['tracks'][0]['releases'] = [{'status': 'completed', 'versionCodes': ['1']}]
-        with self.assertRaisesRegex(SystemExit, 'exactly one Internal release'):
+        with self.assertRaisesRegex(SystemExit, 'outside the Internal track'):
+            self.update()
+        self.assertTrue(all(method != 'PATCH' and ':commit' not in path for method, path, _, _ in self.play.calls))
+        self.assertIsNone(self.play.edit)
+
+    def test_dedicated_track_read_verifies_when_summary_omits_version_codes(self):
+        self.play.committed['/tracks']['tracks'][1]['releases'] = [{'status': 'draft'}]
+        self.update()
+        self.assertTrue(any(path == '/edits/id:commit' + publish.COMMIT_QUERY for _, path, _, _ in self.play.calls))
+
+    def test_dedicated_track_status_mismatch_protects_the_live_release(self):
+        self.play.committed['/tracks/internal']['releases'][0]['status'] = 'completed'
+        with self.assertRaisesRegex(SystemExit, 'does not match the approved draft'):
             self.update()
         self.assertTrue(all(method != 'PATCH' and ':commit' not in path for method, path, _, _ in self.play.calls))
         self.assertIsNone(self.play.edit)
