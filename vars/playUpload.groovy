@@ -9,7 +9,7 @@
 //   releaseNotesDir    build .play-release-notes.json from <dir>/<language>/<track>.txt or default.txt; without it
 //                      the caller has already written that file
 //   metadataRoot       a src/main/play directory whose store listing goes into the same edit; empty sends none
-//   verifyInternalDraft   require an empty Internal track, keep the edit out of review and read back the draft
+//   verifyInternalDraft   check initial app state in the upload edit and read back the Internal draft
 // Every value is passed explicitly: a job's first build has no parameter environment variables.
 
 def call(Map cfg) {
@@ -46,7 +46,9 @@ python3 -I "$PLAY_TOOLS/release_notes.py" "$RELEASE_NOTES_DIR" "$PLAY_TRACK" > .
             engineVersion: 2,
             secretValues: [[envVar: 'PLAY_SERVICE_JSON_B64', vaultKey: 'json_b64']]
         ]]]) {
-            sh libraryResource('play/play-preflight.sh')
+            if (cfg.verifyInternalDraft != true) {
+                sh libraryResource('play/play-preflight.sh')
+            }
             sh libraryResource('play/play-upload.sh')
         }
     }

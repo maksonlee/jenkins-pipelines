@@ -157,11 +157,13 @@ this order:
 `approvalNote` appends one fixed sentence to the approval message. `learn-go-board-game` uses it to warn that an
 upload replaces a release that is still in review, which the job cannot detect.
 
-`verifyInternalDraft: true` requires `tracks: ['internal']` and `releaseStatuses: ['draft']`. This mode checks that
-the Internal track has no release before uploading. It validates the edit and requests a commit without sending
-changes for review or interrupting an existing review. Existing listing image sets are preserved. After the commit
-it opens a separate edit to confirm the draft version, AAB SHA-256 and any updated listing titles, then discards
-that read edit. The A Eye release job uses this mode.
+`verifyInternalDraft: true` requires `tracks: ['internal']` and `releaseStatuses: ['draft']`. The A Eye release job
+uses this mode for its first draft. In the upload edit it requires empty tracks and no APKs. The bundle inventory
+must be empty or contain only the exact approved version and SHA-256, which it reuses. Existing listing text must
+be empty or match the approved fields, and existing images are preserved. The job validates the edit and commits
+the `draft` with `changesInReviewBehavior=ERROR_IF_IN_REVIEW`. Google rejects `changesNotSentForReview` for this
+new app. A separate edit confirms the version, AAB SHA-256, localized release notes and updated listing text, then
+the job discards the read edit.
 
 With `publishListingsWithRelease: true` the same edit also carries the store listing from that commit: for every
 language under `<module>/src/main/play/listings`, the title and descriptions when the three text files exist and

@@ -9,7 +9,7 @@ Environment:
   PLAY_VERSION_NAME/CODE   The pubspec version the report is compared with.
   PLAY_METADATA_ROOT       <module>/src/main/play; its listings/ and app details (contact-*.txt,
                            default-language.txt) are synced into the same edit when present.
-  PLAY_VERIFY_INTERNAL_DRAFT  Require an empty Internal track, keep the changes out of review and verify readback.
+  PLAY_VERIFY_INTERNAL_DRAFT  Bootstrap an unpublished app on Internal without canceling reviews and verify readback.
 
 One edit uploads the bundle, syncs listing text, graphics and app details, sets the track release and is
 committed. Flutter, native Android and veil-android releases all upload through this tool.
@@ -40,7 +40,7 @@ IMAGE_TYPES = {
 DETAIL_FILES = (('contact-email.txt', 'contactEmail'), ('contact-phone.txt', 'contactPhone'),
                 ('contact-website.txt', 'contactWebsite'), ('default-language.txt', 'defaultLanguage'))
 LISTING_LIMITS = (('title', 50), ('short description', 80), ('full description', 4000))
-DRAFT_COMMIT_QUERY = 'changesInReviewBehavior=ERROR_IF_IN_REVIEW&changesNotSentForReview=true'
+DRAFT_COMMIT_QUERY = 'changesInReviewBehavior=ERROR_IF_IN_REVIEW'
 
 
 def verify_bundle(bundle: bytes, package_name: str, environ=os.environ, source_commit=None) -> None:
@@ -117,16 +117,24 @@ def content_type_for_image(path: pathlib.Path) -> str:
     raise SystemExit(f'Unsupported Play listing image type: {path}')
 
 
-def sync_listing_metadata(token: str, package_name: str, edit_id: str, metadata_root: str, preserve_images=False) -> dict:
+def sync_listing_metadata(token: str, package_name: str, edit_id: str, metadata_root: str, bootstrap=False) -> dict:
     listings_root = pathlib.Path(metadata_root) / 'listings'
     if not metadata_root or not listings_root.is_dir():
         print(f'No Play listing metadata found at {listings_root}; skipping listing sync.')
         return {}
     base = play_api.app_url(package_name)
     upload_base = play_api.upload_url(package_name)
-    titles = {}
+    listings_url = base + f'/edits/{edit_id}/listings'
+    language_dirs = sorted(path for path in listings_root.iterdir() if path.is_dir())
+    existing = {}
+    if bootstrap:
+        listings = play_api.request_json('GET', listings_url, token=token).get('listings', [])
+        existing = {listing['language']: listing for listing in listings}
+        if existing.keys() - {path.name for path in language_dirs}:
+            raise SystemExit('Google Play has existing listings outside the approved initial draft locales')
+    updated = {}
     image_count = 0
-    for language_dir in sorted(path for path in listings_root.iterdir() if path.is_dir()):
+    for language_dir in language_dirs:
         language = play_api.quote(language_dir.name)
         text_files = [language_dir / name for name in ('title.txt', 'short-description.txt', 'full-description.txt')]
         if any(path.exists() for path in text_files):
@@ -134,10 +142,14 @@ def sync_listing_metadata(token: str, package_name: str, edit_id: str, metadata_
             for (name, limit), value in zip(LISTING_LIMITS, values):
                 if len(value) > limit:
                     raise SystemExit(f'Play {name} for {language_dir.name} exceeds {limit} characters: {len(value)}')
-            play_api.request_json('PUT', base + f'/edits/{edit_id}/listings/{language}', token=token, data={
+            listing = {
                 'title': values[0], 'shortDescription': values[1], 'fullDescription': values[2],
-            })
-            titles[language] = values[0]
+            }
+            current = existing.get(language_dir.name, {})
+            if current.get('video') or any(current.get(key) not in (None, '', value) for key, value in listing.items()):
+                raise SystemExit(f'Google Play {language_dir.name} has listing content outside the approved initial draft')
+            play_api.request_json('PUT', listings_url + f'/{language}', token=token, data=listing)
+            updated[language] = listing
             print(f'Updated Play listing text for {language_dir.name}.')
 
         graphics_root = language_dir / 'graphics'
@@ -151,7 +163,7 @@ def sync_listing_metadata(token: str, package_name: str, edit_id: str, metadata_
             if not images:
                 continue
             path = f'/edits/{edit_id}/listings/{language}/{play_api.quote(image_type)}'
-            if preserve_images:
+            if bootstrap:
                 if play_api.request_json('GET', base + path, token=token).get('images'):
                     print(f'Kept existing Play {image_type} image(s) for {language_dir.name}.')
                     continue
@@ -162,8 +174,8 @@ def sync_listing_metadata(token: str, package_name: str, edit_id: str, metadata_
                                       data=image.read_bytes(), content_type=content_type_for_image(image))
                 image_count += 1
             print(f'Uploaded {len(images)} Play {image_type} image(s) for {language_dir.name}.')
-    print(f'Play listing metadata sync complete: {len(titles)} language(s), {image_count} image(s).')
-    return titles
+    print(f'Play listing metadata sync complete: {len(updated)} language(s), {image_count} image(s).')
+    return updated
 
 
 def sync_app_details(token: str, package_name: str, edit_id: str, metadata_root: str) -> None:
@@ -186,7 +198,22 @@ def verify_play_bundle(bundle: dict, version_code: str, sha256: str) -> None:
         raise SystemExit('Google Play bundle version or SHA-256 differs from the approved artifact')
 
 
-def verify_committed_draft(token: str, base: str, version_code: str, sha256: str, titles: dict) -> None:
+def has_existing_bundle(token: str, edit_url: str, version_code: str, sha256: str) -> bool:
+    tracks = play_api.request_json('GET', edit_url + '/tracks', token=token).get('tracks', [])
+    if any(track.get('releases') for track in tracks):
+        raise SystemExit('Google Play already has a track release; refusing an initial-draft commit')
+    apks = play_api.request_json('GET', edit_url + '/apks', token=token).get('apks', [])
+    if apks:
+        raise SystemExit('Google Play already has APKs outside the approved initial draft')
+    bundles = play_api.request_json('GET', edit_url + '/bundles', token=token).get('bundles', [])
+    if len(bundles) > 1:
+        raise SystemExit('Google Play already has multiple bundles outside the approved initial draft')
+    if bundles:
+        verify_play_bundle(bundles[0], version_code, sha256)
+    return bool(bundles)
+
+
+def verify_committed_draft(token: str, base: str, version_code: str, sha256: str, listings: dict, notes: list) -> None:
     read_edit = play_api.request_json('POST', base + '/edits', token=token)
     read_url = base + '/edits/' + play_api.quote(read_edit['id'])
     try:
@@ -194,17 +221,24 @@ def verify_committed_draft(token: str, base: str, version_code: str, sha256: str
         if (len(releases) != 1 or releases[0].get('status') != 'draft'
                 or list(map(str, releases[0].get('versionCodes', []))) != [version_code]):
             raise SystemExit('Google Play readback did not show the expected version as the sole Internal draft')
+        tracks = play_api.request_json('GET', read_url + '/tracks', token=token).get('tracks', [])
+        if any(track.get('track') != 'internal' and track.get('releases') for track in tracks):
+            raise SystemExit('Google Play readback found a release outside the Internal track')
+        expected_notes = {note['language']: note['text'] for note in notes}
+        read_notes = {note['language']: note['text'] for note in releases[0].get('releaseNotes', [])}
+        if read_notes != expected_notes:
+            raise SystemExit('Google Play draft release notes differ from the approved notes')
         bundles = play_api.request_json('GET', read_url + '/bundles', token=token).get('bundles', [])
         bundle = next((entry for entry in bundles if str(entry.get('versionCode')) == version_code), {})
         verify_play_bundle(bundle, version_code, sha256)
-        for language, title in titles.items():
+        for language, expected in listings.items():
             listing = play_api.request_json('GET', read_url + f'/listings/{language}', token=token)
-            if listing.get('title') != title:
-                raise SystemExit(f'Google Play listing title differs from the approved title for {language}')
+            if any(listing.get(key) != value for key, value in expected.items()):
+                raise SystemExit(f'Google Play listing text differs from the approved {language} listing')
     finally:
         play_api.request_json('DELETE', read_url, token=token)
     print(f'Verified committed Internal draft: versionCode {version_code}, AAB SHA-256 {sha256}, '
-          f'{len(titles)} listing title(s).')
+          f'{len(expected_notes)} release note locale(s), {len(listings)} listing locale(s).')
 
 
 def main(argv, environ=os.environ) -> None:
@@ -222,19 +256,18 @@ def main(argv, environ=os.environ) -> None:
     edit_url = base + f'/edits/{edit_id}'
     track_url = edit_url + f'/tracks/{play_api.quote(track)}'
     try:
-        if verify_draft:
-            tracks = play_api.request_json('GET', edit_url + '/tracks', token=token).get('tracks', [])
-            if any(entry.get('track') == track and entry.get('releases') for entry in tracks):
-                raise SystemExit('Google Play Internal already has a release; refusing to replace it')
-        uploaded = play_api.request_json('POST', play_api.upload_url(package_name) + f'/edits/{edit_id}/bundles?uploadType=media',
-                                         token=token, data=bundle, content_type='application/octet-stream')
-        version_code = str(uploaded['versionCode'])
-        print(f'Uploaded bundle versionCode: {version_code}')
-        if verify_draft:
-            sha256 = hashlib.sha256(bundle).hexdigest()
-            verify_play_bundle(uploaded, environ['PLAY_VERSION_CODE'], sha256)
-        titles = sync_listing_metadata(token, package_name, edit_id, environ.get('PLAY_METADATA_ROOT', ''),
-                                       preserve_images=verify_draft)
+        sha256 = hashlib.sha256(bundle).hexdigest() if verify_draft else ''
+        if verify_draft and has_existing_bundle(token, edit_url, environ['PLAY_VERSION_CODE'], sha256):
+            version_code = environ['PLAY_VERSION_CODE']
+            print(f'Reusing approved Google Play bundle versionCode: {version_code}')
+        else:
+            uploaded = play_api.request_json('POST', play_api.upload_url(package_name) + f'/edits/{edit_id}/bundles?uploadType=media',
+                                             token=token, data=bundle, content_type='application/octet-stream')
+            version_code = str(uploaded['versionCode'])
+            print(f'Uploaded bundle versionCode: {version_code}')
+            if verify_draft:
+                verify_play_bundle(uploaded, environ['PLAY_VERSION_CODE'], sha256)
+        listings = sync_listing_metadata(token, package_name, edit_id, environ.get('PLAY_METADATA_ROOT', ''), bootstrap=verify_draft)
         sync_app_details(token, package_name, edit_id, environ.get('PLAY_METADATA_ROOT', ''))
         release = track_release(version_code, status, rollout_fraction, notes)
         play_api.request_json('PUT', track_url, token=token, data={'track': track, 'releases': [release]})
@@ -249,11 +282,12 @@ def main(argv, environ=os.environ) -> None:
         raise
     commit_url = edit_url + ':commit'
     if verify_draft:
+        # changesNotSentForReview applies to rejected apps. Play rejects it on an initial draft.
         commit_url += '?' + DRAFT_COMMIT_QUERY
     play_api.request_json('POST', commit_url, token=token)
     print(f'Committed Google Play {track} release as {status}.')
     if verify_draft:
-        verify_committed_draft(token, base, version_code, sha256, titles)
+        verify_committed_draft(token, base, version_code, sha256, listings, notes)
 
 
 if __name__ == '__main__':
