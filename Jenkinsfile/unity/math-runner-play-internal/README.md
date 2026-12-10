@@ -18,6 +18,27 @@ publisher, `verified.json` and the AAB against the values recorded before the ap
 structure for source build #1 with `PUBLISH_TO_PLAY=false` and succeeded; it archived `verified.json` and skipped
 both Play stages. No build has gone through the approval and publish stages in this structure yet.
 
+## Release notes from the source commit (2026-12-10)
+
+`publish.py` used to set the en-US release note to `Math Runner <version> internal test build.` Play keeps a
+release's notes when the release is promoted, so that sentence reached Production with code 4 and was shown as the
+store's release notes until it was replaced through the Play API. The job now takes the notes from the Math Runner
+repository, the same way the native Android release jobs read theirs from the release commit:
+
+- The **Collect release notes** stage reads the `source_commit` of the verified build, checks out only
+  `StoreListing/release-notes/` of `git@github.com:maksonlee/math-runner.git` at that commit (with the
+  `vault-github-ssh` credential of the build job) and requires the commit to be contained in `origin/main`.
+- The shared `resources/play/release_notes.py` collects the notes for the `internal` track: every language
+  directory needs a non-empty `internal.txt` or `default.txt` of at most 500 characters. The result is archived as
+  `artifact/release-notes.json`.
+- `publish.py describe` adds the notes to the approval summary. The notes file's SHA-256 is fixed before the
+  approval and rechecked with the publisher, `verified.json` and the AAB before Vault, and `publish.py publish` sends
+  exactly those notes. en-US is required.
+- A source commit without `StoreListing/release-notes/` fails before the approval. Every build up to code 4 (product
+  commit `dbfe899` and earlier) predates the directory, so such a bundle can no longer be sent again without a
+  new build. No job run has used this stage yet; the offline tests cover `publish.py` and the hand-off from
+  `release_notes.py`.
+
 ## Guarded draft replacement
 
 The guarded replacement route ran for code 2 in publisher #7, with both
@@ -66,7 +87,7 @@ The publisher requires `release-verification.status=passed`, the exact expected 
 
 ## Play transaction
 
-`PUBLISH_TO_PLAY=false` is verification only. `true` pauses at Jenkins `input` showing source build, product commit, version/code, AAB SHA, public signer and selected `internal` status. The helper/report/AAB digests are fixed before that input and rechecked before Vault. The default status is `draft`, which is not served to testers; `completed` must be explicitly selected and can reach eligible internal testers. The en-US release note is `Math Runner <version> internal test build.`
+`PUBLISH_TO_PLAY=false` is verification only. `true` pauses at Jenkins `input` showing source build, product commit, version/code, AAB SHA, public signer and selected `internal` status. The helper/report/AAB digests are fixed before that input and rechecked before Vault. The default status is `draft`, which is not served to testers; `completed` must be explicitly selected and can reach eligible internal testers. The release notes come from the source commit (see below) and are part of the approval summary.
 
 With approval, the transaction uses only Vault KV v2 `secret/jenkins/mobile/shared/play-service` / `json_b64`; it does not use the upload JKS, Unity credentials or the host administrator Jenkins API token. It can upload this AAB once or reuse an existing Play bundle only if its versionCode and API SHA-256 match. Version conflicts, ambiguous uploads/commits, unrelated drafts without the explicit matching predecessor, newer versions and unsafe track changes fail closed without automatic retry. A draft preserves an older completed release; an explicitly selected completed target replaces an older completed release. `edits.commit` uses `changesInReviewBehavior=ERROR_IF_IN_REVIEW`; a cleanup attempt deletes only this job's uncommitted edit. The host `flock` serializes this job's edits but cannot prevent external Console/API activity.
 

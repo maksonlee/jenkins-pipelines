@@ -21,7 +21,7 @@ pipeline {
 
     environment {
         PUBLISHER_SCRIPT = 'pipeline-source/Jenkinsfile/unity/math-runner-play-internal/publish.py'
-        PUBLISHER_SHA256 = '636713b368cb46d3ff53507904014f51d7353920eac80e513162dfd63a6f0bcf'
+        PUBLISHER_SHA256 = '50b5d7ed6de8ff6722ec562d2bab8031c45b3f2adb4b20c8ae68c3ed496cf094'
     }
 
     stages {
@@ -141,16 +141,61 @@ set -euo pipefail
 python3 "$PUBLISHER_SCRIPT" verify "$SOURCE_BUILD_NUMBER" "$EXPECTED_AAB_SHA256" artifact
 '''
                         archiveArtifacts artifacts: 'artifact/verified.json', fingerprint: true
+                    }
+                }
+
+                // The release notes come from the verified build's source commit, like the other apps' notes come
+                // from their release commit: StoreListing/release-notes/<language>/internal.txt or default.txt,
+                // collected by the shared release_notes.py. Play keeps them when the release is promoted.
+                stage('Collect release notes') {
+                    steps {
+                        script {
+                            env.NOTES_SOURCE_COMMIT = sh(
+                                script: '''#!/bin/bash
+set -euo pipefail
+python3 -I -c 'import json, re, sys; c = json.load(open("artifact/verified.json"))["source_commit"]; sys.exit("source commit is not a full lowercase SHA") if not re.fullmatch("[0-9a-f]{40}", c) else print(c)'
+''',
+                                returnStdout: true
+                            ).trim()
+                        }
+                        dir('notes-source') {
+                            checkout([
+                                $class: 'GitSCM',
+                                branches: [[name: env.NOTES_SOURCE_COMMIT]],
+                                doGenerateSubmoduleConfigurations: false,
+                                extensions: [[$class: 'SparseCheckoutPaths', sparseCheckoutPaths: [[path: 'StoreListing/release-notes/']]]],
+                                userRemoteConfigs: [[
+                                    credentialsId: 'vault-github-ssh',
+                                    url: 'git@github.com:maksonlee/math-runner.git'
+                                ]]
+                            ])
+                            sh '''#!/bin/bash
+set -euo pipefail
+test "$(git rev-parse HEAD)" = "$NOTES_SOURCE_COMMIT"
+git merge-base --is-ancestor "$NOTES_SOURCE_COMMIT" refs/remotes/origin/main
+'''
+                        }
+                        writeFile file: '.ci/play/release_notes.py', text: libraryResource('play/release_notes.py')
+                        sh '''#!/bin/bash
+set -euo pipefail
+test ! -e artifact/release-notes.json
+python3 -I .ci/play/release_notes.py notes-source/StoreListing/release-notes internal > artifact/release-notes.json
+'''
+                        archiveArtifacts artifacts: 'artifact/release-notes.json', fingerprint: true
                         script {
                             env.APPROVAL_SUMMARY = sh(
                                 script: '''#!/bin/bash
 set -euo pipefail
-python3 "$PUBLISHER_SCRIPT" describe artifact/verified.json "$EXPECTED_AAB_SHA256" "$RELEASE_STATUS" "${REPLACE_DRAFT_VERSION_CODE:-}" "${EXPECTED_REPLACED_DRAFT_SHA256:-}"
+python3 "$PUBLISHER_SCRIPT" describe artifact/verified.json "$EXPECTED_AAB_SHA256" "$RELEASE_STATUS" "${REPLACE_DRAFT_VERSION_CODE:-}" "${EXPECTED_REPLACED_DRAFT_SHA256:-}" artifact/release-notes.json
 ''',
                                 returnStdout: true
                             ).trim()
                             env.APPROVED_REPORT_SHA256 = sh(
                                 script: "sha256sum artifact/verified.json | cut -d' ' -f1",
+                                returnStdout: true
+                            ).trim()
+                            env.APPROVED_NOTES_SHA256 = sh(
+                                script: "sha256sum artifact/release-notes.json | cut -d' ' -f1",
                                 returnStdout: true
                             ).trim()
                         }
@@ -174,6 +219,7 @@ python3 "$PUBLISHER_SCRIPT" describe artifact/verified.json "$EXPECTED_AAB_SHA25
 set -euo pipefail
 printf '%s  %s\n' "$PUBLISHER_SHA256" "$PUBLISHER_SCRIPT" | sha256sum --check --status
 printf '%s  %s\n' "$APPROVED_REPORT_SHA256" artifact/verified.json | sha256sum --check --status
+printf '%s  %s\n' "$APPROVED_NOTES_SHA256" artifact/release-notes.json | sha256sum --check --status
 printf '%s  %s\n' "$EXPECTED_AAB_SHA256" artifact/SportsDayMath.aab | sha256sum --check --status
 '''
                 withVault([vaultSecrets: [[
@@ -185,7 +231,7 @@ printf '%s  %s\n' "$EXPECTED_AAB_SHA256" artifact/SportsDayMath.aab | sha256sum 
 set +x
 set -euo pipefail
 umask 077
-python3 "$PUBLISHER_SCRIPT" publish artifact/verified.json "$EXPECTED_AAB_SHA256" "$RELEASE_STATUS" "${REPLACE_DRAFT_VERSION_CODE:-}" "${EXPECTED_REPLACED_DRAFT_SHA256:-}"
+python3 "$PUBLISHER_SCRIPT" publish artifact/verified.json "$EXPECTED_AAB_SHA256" "$RELEASE_STATUS" "${REPLACE_DRAFT_VERSION_CODE:-}" "${EXPECTED_REPLACED_DRAFT_SHA256:-}" artifact/release-notes.json
 '''
                 }
                 archiveArtifacts artifacts: 'artifact/publish-result.json', fingerprint: true

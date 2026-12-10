@@ -44,6 +44,8 @@ ARTIFACT_PATHS = (
 PLAY_LOCK = pathlib.Path("/home/administrator/jenkins/play/mathrunner-publish.lock")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 FULL_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
+NOTES_LANGUAGE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$")
+NOTES_LIMIT = 500
 
 
 class PublishError(Exception):
@@ -233,18 +235,41 @@ def load_verified(path, expected_sha):
     return report, aab
 
 
-def describe(path, expected_sha, release_status, replace_code, replace_sha):
+def load_release_notes(path):
+    """Read the notes that the shared release_notes.py collected from the source commit's
+    StoreListing/release-notes: one non-empty text per language, en-US included. Returns Play's releaseNotes list."""
+    path = pathlib.Path(path)
+    require(path.is_file() and not path.is_symlink(), "Release notes file is unavailable or linked")
+    require(path.stat().st_size <= 64 * 1024, "Release notes file exceeds bounded size")
+    notes = json.loads(path.read_text(encoding="utf-8"))
+    require(isinstance(notes, dict) and notes, "Release notes must map each language to its text")
+    require("en-US" in notes, "Release notes lack en-US")
+    result = []
+    for language in sorted(notes):
+        text = notes[language]
+        require(NOTES_LANGUAGE.fullmatch(language) is not None, "Release notes language code is invalid")
+        require(isinstance(text, str) and text and text == text.strip(),
+                "Release notes text must be non-empty without surrounding whitespace")
+        require(len(text) <= NOTES_LIMIT, f"Release notes exceed {NOTES_LIMIT} characters")
+        result.append({"language": language, "text": text})
+    return result
+
+
+def describe(path, expected_sha, release_status, replace_code, replace_sha, notes_path):
     report, _ = load_verified(path, expected_sha)
     validate_selection(str(report["source_build_number"]), expected_sha, release_status)
     previous = validate_replacement(replace_code, replace_sha, release_status, report["version_code"])
+    notes = load_release_notes(notes_path)
     replacement = (f"replace existing internal draft code {previous} with bundle SHA-256 {replace_sha}; "
                    if previous is not None else "no previous draft replacement; ")
+    shown_notes = "; ".join(f"{note['language']} {json.dumps(note['text'], ensure_ascii=False)}" for note in notes)
     print(f"source build #{report['source_build_number']}, commit {report['source_commit']}, "
           f"{PACKAGE} {report['version_name']} (code {report['version_code']}), "
           f"AAB SHA-256 {report['aab_sha256']}, signer {SIGNER_SHA256}; "
           f"internal {release_status}; {replacement}"
           + ("draft is not served to testers" if release_status == "draft"
-             else "completed can reach internal testers"))
+             else "completed can reach internal testers")
+          + f"; release notes from the source commit: {shown_notes}")
 
 
 def service_token():
@@ -313,7 +338,7 @@ class PlayClient:
             raise PublishError(f"Play {operation} network result is unknown; do not retry automatically") from None
 
 
-def internal_releases(track, target_code, release_status, version_name, previous=None):
+def internal_releases(track, target_code, release_status, notes, previous=None):
     require(track.get("track") == "internal", "Play internal track response mismatch")
     retained = []
     previous_seen = 0
@@ -339,13 +364,13 @@ def internal_releases(track, target_code, release_status, version_name, previous
             retained.append(release)
     if previous is not None:
         require(previous_seen == 1, "Expected previous internal draft is missing")
-    notes = [{"language": "en-US", "text": f"Math Runner {version_name} internal test build."}]
+    # The notes follow the release when it is promoted to another track, so they come from the source commit.
     retained.append({"versionCodes": [target_code], "status": release_status, "releaseNotes": notes})
     return retained
 
 
 def publish_transaction(client, report, aab, release_status, attempt,
-                        replace_code="", replace_sha=""):
+                        replace_code="", replace_sha="", *, notes):
     validate_selection(str(report["source_build_number"]), report["aab_sha256"], release_status)
     previous = validate_replacement(replace_code, replace_sha, release_status, report["version_code"])
     attempt["replaced_draft_version_code"] = previous
@@ -381,7 +406,7 @@ def publish_transaction(client, report, aab, release_status, attempt,
             action = "uploaded exact AAB once"
         attempt["stage"] = "track_preflight"
         track = client.request("GET", prefix + "/tracks/internal", operation="track_get")
-        releases = internal_releases(track, target_code, release_status, report["version_name"], previous)
+        releases = internal_releases(track, target_code, release_status, notes, previous)
         if not existing:
             attempt["stage"] = "bundle_upload"
             attempt["upload_attempted"] = True
@@ -406,7 +431,8 @@ def publish_transaction(client, report, aab, release_status, attempt,
                 "release_status": release_status, "version_code": report["version_code"],
                 "aab_sha256": report["aab_sha256"], "source_build_number": report["source_build_number"],
                 "replaced_draft_version_code": previous,
-                "replaced_draft_sha256": replace_sha if previous is not None else None}
+                "replaced_draft_sha256": replace_sha if previous is not None else None,
+                "release_notes": notes}
     finally:
         if not committed:
             attempt["failure_stage"] = attempt["stage"]
@@ -420,7 +446,7 @@ def publish_transaction(client, report, aab, release_status, attempt,
                 print("Could not confirm deletion of this edit; inspect Play state before any new run.", file=sys.stderr)
 
 
-def publish(report_path, expected_sha, release_status, replace_code, replace_sha):
+def publish(report_path, expected_sha, release_status, replace_code, replace_sha, notes_path):
     path = pathlib.Path(report_path)
     attempt = {
         "status": "started", "stage": "artifact_recheck", "api_events": [],
@@ -433,6 +459,7 @@ def publish(report_path, expected_sha, release_status, replace_code, replace_sha
         report, aab = load_verified(report_path, expected_sha)
         validate_selection(str(report["source_build_number"]), expected_sha, release_status)
         validate_replacement(replace_code, replace_sha, release_status, report["version_code"])
+        notes = load_release_notes(notes_path)
         PLAY_LOCK.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         descriptor = os.open(PLAY_LOCK, os.O_CREAT | os.O_RDWR, 0o600)
         try:
@@ -442,7 +469,7 @@ def publish(report_path, expected_sha, release_status, replace_code, replace_sha
         attempt["stage"] = "oauth"
         client = PlayClient(service_token(), attempt)
         result = publish_transaction(client, report, aab.read_bytes(), release_status, attempt,
-                                     replace_code, replace_sha)
+                                     replace_code, replace_sha, notes=notes)
         output = path.with_name("publish-result.json")
         write_exclusive(output, (json.dumps(result, indent=2) + "\n").encode())
         attempt["status"] = "committed"
@@ -472,12 +499,13 @@ def main(argv):
     require(argv, "Usage: publish.py verify|describe|publish ...")
     if argv[0] == "verify" and len(argv) == 4:
         verify(argv[1], argv[2], argv[3])
-    elif argv[0] == "describe" and len(argv) == 6:
-        describe(argv[1], argv[2], argv[3], argv[4], argv[5])
-    elif argv[0] == "publish" and len(argv) == 6:
-        publish(argv[1], argv[2], argv[3], argv[4], argv[5])
+    elif argv[0] == "describe" and len(argv) == 7:
+        describe(argv[1], argv[2], argv[3], argv[4], argv[5], argv[6])
+    elif argv[0] == "publish" and len(argv) == 7:
+        publish(argv[1], argv[2], argv[3], argv[4], argv[5], argv[6])
     else:
-        raise PublishError("Usage: publish.py verify BUILD SHA DIR | describe REPORT SHA STATUS OLD_CODE OLD_SHA | publish REPORT SHA STATUS OLD_CODE OLD_SHA")
+        raise PublishError("Usage: publish.py verify BUILD SHA DIR | describe REPORT SHA STATUS OLD_CODE OLD_SHA NOTES"
+                           " | publish REPORT SHA STATUS OLD_CODE OLD_SHA NOTES")
 
 
 if __name__ == "__main__":

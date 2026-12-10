@@ -19,6 +19,8 @@ SPEC = importlib.util.spec_from_file_location("mathrunner_publisher", SOURCE)
 publisher = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(publisher)
 COMMIT = "8602e68745213fbc93e63281e39a1f5111466977"
+NOTES = [{"language": "en-US", "text": "Synthetic notes from the source commit."}]
+RELEASE_NOTES_TOOL = pathlib.Path(__file__).resolve().parents[4] / "resources" / "play" / "release_notes.py"
 
 
 def fake_aab():
@@ -159,7 +161,7 @@ class PublisherContractTests(unittest.TestCase):
         client = FakePlay(releases=[{"status": "completed", "versionCodes": [1]}],
                           upload_code=2)
         state = attempt()
-        result = publisher.publish_transaction(client, play_report(2), b"aab", "draft", state)
+        result = publisher.publish_transaction(client, play_report(2), b"aab", "draft", state, notes=NOTES)
         self.assertEqual(result["action"], "uploaded exact AAB once")
         self.assertLess(client.operations().index("track_get"), client.operations().index("bundle_upload"))
         track_body = next(call[3] for call in client.calls if call[0] == "track_update")
@@ -178,7 +180,7 @@ class PublisherContractTests(unittest.TestCase):
         )
         state = attempt()
         result = publisher.publish_transaction(
-            client, play_report(2), b"aab", "draft", state, "1", "b" * 64)
+            client, play_report(2), b"aab", "draft", state, "1", "b" * 64, notes=NOTES)
         self.assertEqual(result["replaced_draft_version_code"], 1)
         self.assertEqual(result["replaced_draft_sha256"], "b" * 64)
         self.assertEqual(client.operations().count("edit_insert"), 1)
@@ -191,7 +193,7 @@ class PublisherContractTests(unittest.TestCase):
                         if call[0] == "track_update")
         self.assertEqual(releases, [{
             "versionCodes": ["2"], "status": "draft",
-            "releaseNotes": [{"language": "en-US", "text": "Math Runner 0.1.0 internal test build."}],
+            "releaseNotes": NOTES,
         }])
         self.assertNotIn("edit_delete", client.operations())
 
@@ -202,7 +204,7 @@ class PublisherContractTests(unittest.TestCase):
             releases=[{"status": "draft", "versionCodes": [1]}],
         )
         result = publisher.publish_transaction(
-            client, play_report(2), b"aab", "draft", attempt(), "1", "b" * 64)
+            client, play_report(2), b"aab", "draft", attempt(), "1", "b" * 64, notes=NOTES)
         self.assertEqual(result["action"], "reused exact Play bundle")
         self.assertNotIn("bundle_upload", client.operations())
         self.assertEqual(client.operations().count("edit_commit"), 1)
@@ -230,7 +232,7 @@ class PublisherContractTests(unittest.TestCase):
                 client = FakePlay(bundles=bundles, releases=releases)
                 with self.assertRaisesRegex(publisher.PublishError, message):
                     publisher.publish_transaction(
-                        client, play_report(2), b"aab", "draft", attempt(), "1", "b" * 64)
+                        client, play_report(2), b"aab", "draft", attempt(), "1", "b" * 64, notes=NOTES)
                 self.assertNotIn("bundle_upload", client.operations())
                 self.assertNotIn("track_update", client.operations())
                 self.assertNotIn("edit_commit", client.operations())
@@ -248,7 +250,7 @@ class PublisherContractTests(unittest.TestCase):
                 with self.assertRaises(publisher.PublishError):
                     publisher.publish_transaction(
                         client, play_report(target_code), b"aab", status, attempt(),
-                        previous_code, previous_sha)
+                        previous_code, previous_sha, notes=NOTES)
                 self.assertEqual(client.calls, [])
 
     def test_replacement_preserves_earlier_completed_release(self):
@@ -259,7 +261,7 @@ class PublisherContractTests(unittest.TestCase):
             upload_code=3,
         )
         publisher.publish_transaction(
-            client, play_report(3), b"aab", "draft", attempt(), "2", "b" * 64)
+            client, play_report(3), b"aab", "draft", attempt(), "2", "b" * 64, notes=NOTES)
         releases = next(call[3]["releases"] for call in client.calls
                         if call[0] == "track_update")
         self.assertEqual([(r["status"], r["versionCodes"]) for r in releases],
@@ -271,7 +273,7 @@ class PublisherContractTests(unittest.TestCase):
             releases=[{"status": "draft", "versionCodes": [1]}],
         )
         result = publisher.publish_transaction(
-            client, play_report(), b"aab", "draft", attempt())
+            client, play_report(), b"aab", "draft", attempt(), notes=NOTES)
         self.assertEqual(result["action"], "reused exact Play bundle")
         self.assertIsNone(result["replaced_draft_version_code"])
         self.assertNotIn("bundle_upload", client.operations())
@@ -282,7 +284,7 @@ class PublisherContractTests(unittest.TestCase):
             bundles=[{"versionCode": 1, "sha256": "a" * 64}],
             releases=[{"status": "draft", "versionCodes": [1]}],
         )
-        result = publisher.publish_transaction(client, play_report(), b"aab", "completed", attempt())
+        result = publisher.publish_transaction(client, play_report(), b"aab", "completed", attempt(), notes=NOTES)
         self.assertEqual(result["action"], "reused exact Play bundle")
         self.assertNotIn("bundle_upload", client.operations())
         self.assertEqual(client.operations().count("edit_commit"), 1)
@@ -290,7 +292,7 @@ class PublisherContractTests(unittest.TestCase):
     def test_new_completed_replaces_only_older_completed_release(self):
         client = FakePlay(releases=[{"status": "completed", "versionCodes": [1]}],
                           upload_code=2)
-        publisher.publish_transaction(client, play_report(2), b"aab", "completed", attempt())
+        publisher.publish_transaction(client, play_report(2), b"aab", "completed", attempt(), notes=NOTES)
         releases = next(call[3]["releases"] for call in client.calls if call[0] == "track_update")
         self.assertEqual(len(releases), 1)
         self.assertEqual(releases[0]["versionCodes"], ["2"])
@@ -299,14 +301,14 @@ class PublisherContractTests(unittest.TestCase):
         client = FakePlay(bundles=[{"versionCode": 1, "sha256": "b" * 64}])
         state = attempt()
         with self.assertRaisesRegex(publisher.PublishError, "matching bundle SHA-256"):
-            publisher.publish_transaction(client, play_report(), b"aab", "completed", state)
+            publisher.publish_transaction(client, play_report(), b"aab", "completed", state, notes=NOTES)
         self.assertEqual(client.operations(), ["edit_insert", "bundles_list", "edit_delete"])
         self.assertTrue(state["edit_delete_confirmed"])
 
     def test_unrelated_draft_fails_before_bundle_upload(self):
         client = FakePlay(releases=[{"status": "draft", "versionCodes": [2]}])
         with self.assertRaisesRegex(publisher.PublishError, "Unrelated draft"):
-            publisher.publish_transaction(client, play_report(), b"aab", "completed", attempt())
+            publisher.publish_transaction(client, play_report(), b"aab", "completed", attempt(), notes=NOTES)
         self.assertNotIn("bundle_upload", client.operations())
         self.assertEqual(client.operations()[-1], "edit_delete")
 
@@ -318,7 +320,7 @@ class PublisherContractTests(unittest.TestCase):
         )
         state = attempt()
         with self.assertRaisesRegex(publisher.PublishError, "synthetic edit_commit failure"):
-            publisher.publish_transaction(client, play_report(), b"aab", "completed", state)
+            publisher.publish_transaction(client, play_report(), b"aab", "completed", state, notes=NOTES)
         self.assertEqual(client.operations().count("edit_commit"), 1)
         self.assertEqual(client.operations().count("edit_delete"), 1)
         self.assertTrue(state["commit_attempted"])
@@ -330,10 +332,79 @@ class PublisherContractTests(unittest.TestCase):
         client = FakePlay(failure="bundle_upload")
         state = attempt()
         with self.assertRaisesRegex(publisher.PublishError, "synthetic bundle_upload failure"):
-            publisher.publish_transaction(client, play_report(), b"aab", "draft", state)
+            publisher.publish_transaction(client, play_report(), b"aab", "draft", state, notes=NOTES)
         self.assertEqual(client.operations().count("bundle_upload"), 1)
         self.assertEqual(client.operations().count("edit_delete"), 1)
         self.assertFalse(state["upload_response_confirmed"])
+
+
+class ReleaseNotesTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = pathlib.Path(self.enterContext(__import__("tempfile").TemporaryDirectory()))
+
+    def write_notes(self, value):
+        path = self.dir / "release-notes.json"
+        path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    def test_notes_collected_by_the_shared_tool_become_play_release_notes(self):
+        source = self.dir / "StoreListing" / "release-notes"
+        (source / "en-US").mkdir(parents=True)
+        (source / "zh-TW").mkdir()
+        (source / "en-US" / "default.txt").write_text("The privacy policy opens the website.\n", encoding="utf-8")
+        (source / "zh-TW" / "internal.txt").write_text("內部測試說明\n", encoding="utf-8")
+        (source / "zh-TW" / "default.txt").write_text("預設說明\n", encoding="utf-8")
+        collected = subprocess.run(["python3", "-I", str(RELEASE_NOTES_TOOL), str(source), "internal"],
+                                   capture_output=True, check=True).stdout
+        path = self.dir / "release-notes.json"
+        path.write_bytes(collected)
+        self.assertEqual(publisher.load_release_notes(path), [
+            {"language": "en-US", "text": "The privacy policy opens the website."},
+            {"language": "zh-TW", "text": "內部測試說明"},
+        ])
+
+    def test_track_update_sends_the_supplied_notes(self):
+        client = FakePlay(upload_code=1)
+        result = publisher.publish_transaction(client, play_report(), b"aab", "draft", attempt(), notes=NOTES)
+        releases = next(call[3]["releases"] for call in client.calls if call[0] == "track_update")
+        self.assertEqual(releases[-1]["releaseNotes"], NOTES)
+        self.assertEqual(result["release_notes"], NOTES)
+
+    def test_unusable_notes_are_refused(self):
+        cases = [
+            ([], "map each language"),
+            ({}, "map each language"),
+            ({"zh-TW": "說明"}, "lack en-US"),
+            ({"en-US": ""}, "non-empty"),
+            ({"en-US": " padded "}, "non-empty"),
+            ({"en-US": 5}, "non-empty"),
+            ({"en-US": "x" * 501}, "500 characters"),
+            ({"en-US": "ok", "../x": "bad"}, "language code"),
+        ]
+        for value, message in cases:
+            with self.subTest(message=message, value=str(value)[:30]):
+                with self.assertRaisesRegex(publisher.PublishError, message):
+                    publisher.load_release_notes(self.write_notes(value))
+        with self.assertRaisesRegex(publisher.PublishError, "unavailable"):
+            publisher.load_release_notes(self.dir / "missing.json")
+
+    def test_approval_summary_shows_the_notes(self):
+        aab = fake_aab()
+        sha = hashlib.sha256(aab).hexdigest()
+        (self.dir / "SportsDayMath.aab").write_bytes(aab)
+        report = {"status": "verified", "source_job": publisher.SOURCE_JOB, "package": publisher.PACKAGE,
+                  "signer_sha256": publisher.SIGNER_SHA256, "aab_sha256": sha, "aab_bytes": len(aab),
+                  "source_build_number": 3, "source_commit": COMMIT, "version_name": "0.1.1", "version_code": 5}
+        (self.dir / "verified.json").write_text(json.dumps(report), encoding="utf-8")
+        notes = self.write_notes({"en-US": "Line one.\nLine two."})
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            publisher.describe(self.dir / "verified.json", sha, "draft", "", "", notes)
+        self.assertIn('release notes from the source commit: en-US "Line one.\\nLine two."', out.getvalue())
+
+    def test_describe_and_publish_require_the_notes_argument(self):
+        for command in ("describe", "publish"):
+            with self.subTest(command=command), self.assertRaisesRegex(publisher.PublishError, "Usage"):
+                publisher.main([command, "verified.json", "a" * 64, "draft", "", ""])
 
 
 class SignerConfigurationTest(unittest.TestCase):
