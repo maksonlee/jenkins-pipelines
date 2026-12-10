@@ -208,6 +208,7 @@ listing locale, keep one RGB PNG in `graphics/feature-graphic/` and two through 
 `graphics/phone-screenshots/`, ordered by filename. The job checks both `en-US` and `zh-TW`.
 It adds missing approved images in order and stops if a preexisting image set or contact email differs.
 For a `completed` release, the job validates a temporary edit, discards it and opens a fresh edit to
-verify the existing Play state. Use Play Console to save changes separately from sending them for
-review. For a `draft` release, the committed edit is independently read back against the listing plan and original
-track, release notes, and AAB. The formal privacy policy declaration is managed in Play Console App content.
+verify the existing listings, all releases and their notes, and all uploaded artifacts. Use Play
+Console to save changes separately from sending them for review. For a `draft` release, the committed
+edit is independently read back against the listing plan and the original track, notes and AAB.
+The formal privacy policy declaration is managed in Play Console App content.

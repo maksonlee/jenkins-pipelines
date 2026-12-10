@@ -191,6 +191,10 @@ class DraftListingTest(unittest.TestCase):
     def test_completed_release_validates_and_discards_even_if_approved_listing_is_missing(self):
         self.play.committed['/tracks/internal']['releases'][0]['status'] = 'completed'
         self.play.committed['/tracks']['tracks'][1]['releases'][0]['status'] = 'completed'
+        self.play.committed['/tracks']['tracks'].append({
+            'track': 'alpha', 'releases': [{'status': 'draft', 'versionCodes': ['2'],
+                                          'releaseNotes': [{'language': 'en-US', 'text': 'Second'}]}]})
+        self.play.committed['/bundles']['bundles'].append({'versionCode': 2, 'sha256': 'cd' * 32})
         self.play.committed['/listings']['listings'] = [
             row for row in self.play.committed['/listings']['listings'] if row['language'] != 'zh-TW'
         ]
@@ -203,6 +207,8 @@ class DraftListingTest(unittest.TestCase):
         self.assertIn(('GET', '/tracks/internal/releases'), calls)
         self.assertEqual(calls.count(('DELETE', '/edits/id')), 2)
         self.assertFalse(any(':commit' in path for _, path in calls))
+        self.assertFalse(any(method != 'GET' and any(key in path for key in ('/tracks', '/bundles', '/apks'))
+                             for method, path in calls))
         self.assertIsNone(self.play.edit)
 
     def test_completed_release_cannot_enter_commit_mode(self):

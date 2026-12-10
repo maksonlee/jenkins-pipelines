@@ -86,7 +86,7 @@ def plan_bytes(root: pathlib.Path) -> bytes:
     return (json.dumps(plan(root), ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode('utf-8')
 
 
-def verify_release(token: str, edit_url: str, version: str, sha256: str, status: str) -> dict:
+def verify_release(token: str, edit_url: str, version: str, sha256: str, status: str, validate_only: bool) -> dict:
     tracks = sorted(play_api.request_json('GET', edit_url + '/tracks', token=token).get('tracks', []),
                     key=lambda track: track['track'])
     internal = play_api.request_json('GET', edit_url + '/tracks/internal', token=token)
@@ -95,21 +95,31 @@ def verify_release(token: str, edit_url: str, version: str, sha256: str, status:
                        for release in track.get('releases', [])]
     print(f'Play Internal release summary: list={release_summary(listed_releases)}, '
           f'detail={release_summary(direct_releases)}, requested {status} versionCode={version}.')
-    if any(track['track'] != 'internal' and track.get('releases') for track in tracks):
-        raise SystemExit('A Play release exists outside the Internal track')
+    other_tracks = [track for track in tracks if track['track'] != 'internal' and track.get('releases')]
+    if other_tracks:
+        if not validate_only:
+            raise SystemExit('A Play release exists outside the Internal track')
+        for track in other_tracks:
+            track_name = track['track'] if track['track'] in {'alpha', 'beta', 'production'} else 'custom'
+            print(f'Play other release summary: track={track_name}, releases={release_summary(track["releases"])}.')
     if internal.get('track', 'internal') != 'internal' or release_summary(direct_releases) != [(status, [version])]:
         raise SystemExit('The existing Internal release does not match the approved status and version')
     if listed_releases and (len(listed_releases) != 1 or listed_releases[0].get('status') not in (None, status)
                             or list(map(str, listed_releases[0].get('versionCodes', []))) not in ([], [version])):
         raise SystemExit('The Play track list conflicts with the verified Internal release')
     bundles = play_api.request_json('GET', edit_url + '/bundles', token=token).get('bundles', [])
-    if len(bundles) != 1:
+    if not validate_only and len(bundles) != 1:
         raise SystemExit('Expected exactly one existing App Bundle')
-    verify_play_bundle(bundles[0], version, sha256)
+    expected_bundles = [bundle for bundle in bundles if str(bundle.get('versionCode')) == version]
+    if len(expected_bundles) != 1:
+        raise SystemExit('Expected exactly one App Bundle for the approved Internal version')
+    verify_play_bundle(expected_bundles[0], version, sha256)
     apks = play_api.request_json('GET', edit_url + '/apks', token=token).get('apks', [])
-    if apks:
+    if apks and not validate_only:
         raise SystemExit('An APK exists outside the approved App Bundle')
-    return {'tracks': tracks, 'internal': internal, 'bundles': bundles}
+    return {'tracks': tracks, 'internal': internal,
+            'bundles': sorted(bundles, key=lambda bundle: str(bundle['versionCode'])),
+            'apks': sorted(apks, key=lambda apk: str(apk['versionCode']))}
 
 
 def release_summary(releases: list) -> list:
@@ -147,8 +157,13 @@ def report_listing(state: dict, approved: dict, label: str) -> None:
         text_fields = ', '.join(
             f'{key}={"matches plan" if current.get(key) == value else ("different" if current.get(key) else "missing")}'
             for key, value in listing.items() if key != 'language')
+        approved_links = re.findall(r'^https://[^\s]+$', listing['fullDescription'], re.MULTILINE)
+        link_state = 'not in plan'
+        if approved_links:
+            current_description = current.get('fullDescription', '')
+            link_state = 'present' if all(link in current_description for link in approved_links) else 'missing'
         images = ', '.join(f'{kind}={len(rows)}' for kind, rows in state['images'][locale].items())
-        print(f'Play {label} {locale}: {text_fields}; {images}.')
+        print(f'Play {label} {locale}: {text_fields}; approved description links={link_state}; {images}.')
 
 
 def report_internal_lifecycle(token: str, base: str, version: str) -> None:
@@ -244,13 +259,13 @@ def run(service_path: str, package: str, version: str, sha256: str, root: pathli
     try:
         existing = listing_state(token, edit_url, approved)
         report_listing(existing, approved, 'before')
-        baseline = verify_release(token, edit_url, version, sha256, status)
+        baseline = verify_release(token, edit_url, version, sha256, status, validate_only)
         target = update_listing(token, edit_url, play_api.upload_url(package) + f'/edits/{edit_id}',
                                 existing, approved, root, validate_only)
         if listing_state(token, edit_url, approved) != target:
             raise SystemExit('Listing edit does not match the approved data')
-        if verify_release(token, edit_url, version, sha256, status) != baseline:
-            raise SystemExit('Play tracks, release notes or bundle changed within the listing edit')
+        if verify_release(token, edit_url, version, sha256, status, validate_only) != baseline:
+            raise SystemExit('Play tracks, release notes or artifacts changed within the listing edit')
         if validate_only or target != existing:
             play_api.request_json('POST', edit_url + ':validate', token=token)
         if not validate_only and target != existing:
@@ -272,8 +287,8 @@ def run(service_path: str, package: str, version: str, sha256: str, root: pathli
     edit = play_api.request_json('POST', base + '/edits', token=token)
     read_url = base + '/edits/' + play_api.quote(edit['id'])
     try:
-        if verify_release(token, read_url, version, sha256, status) != baseline:
-            raise SystemExit('Play tracks, release notes or bundle changed during listing update')
+        if verify_release(token, read_url, version, sha256, status, validate_only) != baseline:
+            raise SystemExit('Play tracks, release notes or artifacts changed during listing update')
         if listing_state(token, read_url, approved) != (existing if validate_only else target):
             raise SystemExit('Google Play readback differs from the verified listing edit')
     finally:
