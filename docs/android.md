@@ -194,13 +194,12 @@ verified Internal draft mode.
 
 ### Update listings for an existing Internal draft
 
-A project with `updateDraftListing: true` can use `PUBLISH_LISTING_TO_PLAY=true` with an explicit
-`GIT_REF`. Leave `PUBLISH_TO_PLAY=false`. Set `PLAY_LISTING_VERSION_CODE` and `PLAY_LISTING_AAB_SHA256`
-to the existing draft's verified version code and bundle checksum. The job validates and archives
-a JSON plan with the support email, descriptions, and each graphic's dimensions and SHA-256. Approval names
-the package, source revision, current draft version and bundle checksum, and the listing plan checksum.
-On the first build after opting in, the job registers the additional parameters and exits before
-checking out app code or accessing Play. The listing parameters are available on the next build.
+A project with `updateDraftListing: true` offers the `listing` selection in `PLAY_TRACK`. Select it
+with an explicit `GIT_REF` and `PLAY_RELEASE_STATUS=draft` for a listing-only update of the existing
+Internal draft. The job validates and archives a JSON plan with the support email, descriptions,
+and each graphic's dimensions and SHA-256. Enable `PUBLISH_TO_PLAY` to request the update. At the
+first input, provide the existing draft's verified version code and bundle checksum. Final approval
+names the package, source revision, current draft version and bundle checksum, and the listing plan checksum.
 
 Keep the public address in `<module>/src/main/play/contact-email.txt`. An optional `contact-website.txt`
 can fill the contact website when it is empty. Under each configured

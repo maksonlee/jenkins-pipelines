@@ -115,11 +115,9 @@ class AndroidReleaseContractTest(unittest.TestCase):
         self.assertIn('input message:', STEP[approve_listing:apply_listing])
         self.assertIn('playUpload(', STEP[apply_listing:])
         self.assertIn("sh libraryResource('play/play-draft-listing.sh')", UPLOAD)
-        register_listing = STEP.index("stage('Register Play listing parameters')")
-        start_build = STEP.index("stage('Build and verify')")
-        self.assertIn("config.updateDraftListing && !params.containsKey('PUBLISH_LISTING_TO_PLAY')",
-                      STEP[register_listing:start_build])
-        self.assertNotIn("booleanParam(name: 'PUBLISH_LISTING_TO_PLAY'", STEP[:register_listing])
+        self.assertIn("config.tracks + (config.updateDraftListing ? ['listing'] : [])", STEP)
+        verify_only = STEP.index("stage('Test, lint, build & sign AAB')")
+        self.assertIn("params.PLAY_TRACK != 'listing'", STEP[verify_only:verify_only + 150])
         callers = 0
         for user in list(ROOT.glob("vars/*.groovy")) + list((ROOT / "Jenkinsfile").rglob("Jenkinsfile")):
             text = user.read_text(encoding="utf-8")

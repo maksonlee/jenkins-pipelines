@@ -30,40 +30,17 @@ def call(Map cfg) {
             string(name: 'GIT_REF', defaultValue: config.branch, trim: true,
                 description: "${config.branch} or a full commit SHA already contained in origin/${config.branch}")
             booleanParam(name: 'PUBLISH_TO_PLAY', defaultValue: false,
-                description: 'Upload the verified AAB to Google Play after a manual approval')
-            choice(name: 'PLAY_TRACK', choices: config.tracks, description: 'Google Play API track ID')
+                description: config.updateDraftListing ? 'Apply the selected Play operation after manual approval' :
+                    'Upload the verified AAB to Google Play after a manual approval')
+            choice(name: 'PLAY_TRACK', choices: config.tracks + (config.updateDraftListing ? ['listing'] : []),
+                description: config.updateDraftListing ? 'Google Play track or listing-only update of the existing Internal draft' :
+                    'Google Play API track ID')
             choice(name: 'PLAY_RELEASE_STATUS', choices: config.releaseStatuses, description: 'Google Play release status')
         }
 
         stages {
-            stage('Register Play listing parameters') {
-                when { expression { config.updateDraftListing && !params.containsKey('PUBLISH_LISTING_TO_PLAY') } }
-                steps {
-                    script {
-                        // Keep the common declarative parameters and add these only to the opting-in job.
-                        def definitions = [
-                            string(name: 'GIT_REF', defaultValue: config.branch, trim: true,
-                                description: "${config.branch} or a full commit SHA already contained in origin/${config.branch}"),
-                            booleanParam(name: 'PUBLISH_TO_PLAY', defaultValue: false,
-                                description: 'Upload the verified AAB to Google Play after a manual approval'),
-                            choice(name: 'PLAY_TRACK', choices: config.tracks, description: 'Google Play API track ID'),
-                            choice(name: 'PLAY_RELEASE_STATUS', choices: config.releaseStatuses, description: 'Google Play release status'),
-                            booleanParam(name: 'PUBLISH_LISTING_TO_PLAY', defaultValue: false,
-                                description: 'Update listing metadata for the configured Internal draft after approval'),
-                            string(name: 'PLAY_LISTING_VERSION_CODE', defaultValue: '', trim: true,
-                                description: 'Existing Internal draft versionCode to verify in a listing-only update'),
-                            string(name: 'PLAY_LISTING_AAB_SHA256', defaultValue: '', trim: true,
-                                description: 'Existing Internal draft bundle SHA-256 to verify in a listing-only update')
-                        ]
-                        properties([parameters(definitions)])
-                        env.PLAY_LISTING_PARAMETERS_REGISTERED = 'true'
-                    }
-                }
-            }
-
             stage('Build and verify') {
                 agent { label 'ssh-agent-with-docker' }
-                when { beforeAgent true; expression { env.PLAY_LISTING_PARAMETERS_REGISTERED != 'true' } }
                 stages {
                     stage('Resolve release') {
                         steps {
@@ -72,16 +49,10 @@ def call(Map cfg) {
                                 if (!gitRef || (gitRef != config.branch && !(gitRef ==~ /^[0-9a-fA-F]{40}$/))) {
                                     error "GIT_REF must be ${config.branch} or a full 40-character commit SHA"
                                 }
-                                if (!(params.PLAY_TRACK in config.tracks) || !(params.PLAY_RELEASE_STATUS in config.releaseStatuses)) {
+                                def updateListing = config.updateDraftListing && params.PLAY_TRACK == 'listing'
+                                if ((!(params.PLAY_TRACK in config.tracks) && !updateListing) ||
+                                    !(params.PLAY_RELEASE_STATUS in config.releaseStatuses)) {
                                     error 'PLAY_TRACK or PLAY_RELEASE_STATUS is not offered for this project'
-                                }
-                                if (params.PUBLISH_LISTING_TO_PLAY && (!config.updateDraftListing || params.PUBLISH_TO_PLAY)) {
-                                    error 'Listing updates require a configured Internal draft and cannot upload an AAB'
-                                }
-                                if (params.PUBLISH_LISTING_TO_PLAY &&
-                                    (!(params.PLAY_LISTING_VERSION_CODE ==~ /^[1-9][0-9]*$/) ||
-                                     !(params.PLAY_LISTING_AAB_SHA256 ==~ /^[0-9a-f]{64}$/))) {
-                                    error 'Listing updates require an existing versionCode and AAB SHA-256 to verify'
                                 }
                                 env.GIT_REF = gitRef
                             }
@@ -109,7 +80,7 @@ def call(Map cfg) {
                                         script: libraryResource('android/release/resolve-commit.sh')).trim()
                                 }
                                 // Pass parameters explicitly: a job's first build has no parameter environment variables.
-                                if (!params.PUBLISH_LISTING_TO_PLAY) {
+                                if (params.PLAY_TRACK != 'listing') {
                                     withEnv(["RELEASE_NOTES_DIR=${config.module}/src/main/play/release-notes", "PLAY_TRACK=${params.PLAY_TRACK}"]) {
                                         sh libraryResource('android/release/check-release-notes.sh')
                                     }
@@ -120,7 +91,7 @@ def call(Map cfg) {
                     }
 
                     stage('Test, lint, build & sign AAB') {
-                        when { expression { !params.PUBLISH_LISTING_TO_PLAY } }
+                        when { expression { params.PLAY_TRACK != 'listing' } }
                         options { timeout(time: config.buildTimeoutMinutes, unit: 'MINUTES') }
                         steps {
                             script {
@@ -132,7 +103,7 @@ def call(Map cfg) {
                     }
 
                     stage('Verify AAB') {
-                        when { expression { !params.PUBLISH_LISTING_TO_PLAY } }
+                        when { expression { params.PLAY_TRACK != 'listing' } }
                         options { timeout(time: 20, unit: 'MINUTES') }
                         steps {
                             script {
@@ -154,7 +125,7 @@ def call(Map cfg) {
                     }
 
                     stage('Verify Play listing metadata') {
-                        when { expression { params.PUBLISH_LISTING_TO_PLAY } }
+                        when { expression { params.PLAY_TRACK == 'listing' } }
                         steps {
                             script {
                                 ['play_api.py', 'play_upload.py', 'play_draft_listing.py'].each { name ->
@@ -176,7 +147,7 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
             }
 
             stage('Approve Google Play upload') {
-                when { expression { env.PLAY_LISTING_PARAMETERS_REGISTERED != 'true' && params.PUBLISH_TO_PLAY } }
+                when { expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK != 'listing' } }
                 options { timeout(time: config.approvalTimeoutMinutes, unit: 'MINUTES') }
                 steps {
                     input message: "Upload ${config.packageName} ${env.RELEASE_VERSION_NAME} (${env.RELEASE_VERSION_CODE}) " +
@@ -191,7 +162,7 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
 
             stage('Publish to Google Play') {
                 agent { label 'ssh-agent-with-docker' }
-                when { beforeAgent true; expression { env.PLAY_LISTING_PARAMETERS_REGISTERED != 'true' && params.PUBLISH_TO_PLAY } }
+                when { beforeAgent true; expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK != 'listing' } }
                 options { timeout(time: 30, unit: 'MINUTES') }
                 steps {
                     script {
@@ -218,19 +189,38 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                 }
             }
 
+            stage('Identify existing Play draft') {
+                when { expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'listing' } }
+                options { timeout(time: config.approvalTimeoutMinutes, unit: 'MINUTES') }
+                steps {
+                    script {
+                        def target = input(id: 'IdentifyDraft', message: "Identify the verified existing Internal draft for ${config.packageName}.",
+                            parameters: [
+                                string(name: 'DRAFT_VERSION_CODE', description: 'VersionCode from the verified Play draft'),
+                                string(name: 'DRAFT_AAB_SHA256', description: 'SHA-256 of its signed App Bundle')
+                            ])
+                        if (!(target.DRAFT_VERSION_CODE ==~ /^[1-9][0-9]*$/) || !(target.DRAFT_AAB_SHA256 ==~ /^[0-9a-f]{64}$/)) {
+                            error 'Listing updates require an existing versionCode and AAB SHA-256 to verify'
+                        }
+                        env.PLAY_LISTING_VERSION_CODE = target.DRAFT_VERSION_CODE
+                        env.PLAY_LISTING_AAB_SHA256 = target.DRAFT_AAB_SHA256
+                    }
+                }
+            }
+
             stage('Approve Play listing update') {
-                when { expression { params.PUBLISH_LISTING_TO_PLAY } }
+                when { expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'listing' } }
                 options { timeout(time: config.approvalTimeoutMinutes, unit: 'MINUTES') }
                 steps {
                     input message: "Update support contact, descriptions and graphics for ${config.packageName} " +
-                        "Internal draft versionCode ${params.PLAY_LISTING_VERSION_CODE}, AAB SHA-256 ${params.PLAY_LISTING_AAB_SHA256}, " +
+                        "Internal draft versionCode ${env.PLAY_LISTING_VERSION_CODE}, AAB SHA-256 ${env.PLAY_LISTING_AAB_SHA256}, " +
                         "from ${env.RELEASE_COMMIT}, listing plan SHA-256 ${env.PLAY_LISTING_PLAN_SHA256}?"
                 }
             }
 
             stage('Update Play listing') {
                 agent { label 'ssh-agent-with-docker' }
-                when { beforeAgent true; expression { params.PUBLISH_LISTING_TO_PLAY } }
+                when { beforeAgent true; expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'listing' } }
                 options { timeout(time: 30, unit: 'MINUTES') }
                 steps {
                     script {
@@ -239,7 +229,7 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                         playUpload(
                             packageName: config.packageName,
                             metadataRoot: "${config.module}/src/main/play",
-                            listingDraft: [versionCode: params.PLAY_LISTING_VERSION_CODE, sha256: params.PLAY_LISTING_AAB_SHA256],
+                            listingDraft: [versionCode: env.PLAY_LISTING_VERSION_CODE, sha256: env.PLAY_LISTING_AAB_SHA256],
                             planSha256: env.PLAY_LISTING_PLAN_SHA256
                         )
                     }
