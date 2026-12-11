@@ -115,7 +115,7 @@ class AndroidCiContractTest(unittest.TestCase):
         self.assertIn("if (config.kotlinInProcess) {\n        gradleArgs << '-Pkotlin.compiler.execution.strategy=in-process'", STEP)
         jobs = {p.parent.parent.name: p.read_text(encoding="utf-8") for p in ROOT.glob("Jenkinsfile/android/*/ci/Jenkinsfile")}
         self.assertEqual(sorted(name for name, text in jobs.items() if "kotlinInProcess: true" in text),
-                         ["cloud-cost-widgets", "taiwan-weather"])
+                         ["chinese-almanac", "cloud-cost-widgets", "taiwan-weather"])
 
     def test_python_suites_are_opt_in_validated_and_do_not_stop_the_gradle_tasks(self):
         self.assertIn("pythonSuites        : (cfg.pythonSuites ?: [:]) as Map,", STEP)

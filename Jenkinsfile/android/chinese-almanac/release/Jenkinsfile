@@ -1,0 +1,11 @@
+@Library('jenkins-shared-lib') _
+
+androidRelease(
+    repo: 'chinese-almanac',
+    packageName: 'com.maksonlee.chinesealmanac',
+    verifyTasks: [':app:testDebugUnitTest', ':app:lintDebug', ':app:lintRelease'],
+    kotlinInProcess: true,
+    tracks: ['internal'],
+    releaseStatuses: ['draft', 'completed'],
+    verifyUploadCertificate: true
+)
