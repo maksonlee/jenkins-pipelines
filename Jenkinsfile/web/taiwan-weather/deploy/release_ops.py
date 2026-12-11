@@ -45,7 +45,9 @@ MAX_SIZE = 32 * 1024 * 1024
 MODES = ("verify-only", "stage-only", "commission-origin", "activate-production", "publish-privacy")
 PUBLIC_MODES = ("stage-only", "activate-production", "publish-privacy")
 WEB = "taiwan-weather-feed.service"
-COLLECTORS = tuple(f"taiwan-weather-sync@{name}.service" for name in ("forecasts", "observations", "alerts"))
+ALERT_COLLECTOR = "taiwan-weather-sync@alerts.service"
+COLLECTORS = ("taiwan-weather-sync@forecasts.service", "taiwan-weather-sync@observations.service", ALERT_COLLECTOR)
+ALERT_RETRY_WAIT_SECONDS = 60
 TIMERS = tuple(f"taiwan-weather-{name}.timer" for name in ("forecasts", "observations", "alerts", "history"))
 SERVICES = (WEB, *TIMERS)
 
@@ -302,7 +304,8 @@ def document(request, path, validity):
     status, headers, payload = request(path)
     require(status == 200 and headers.get_content_type() == "application/json", f"Invalid HTTP response for {path}")
     parsed = json.loads(payload)
-    require(parsed.get("schemaVersion") == 1 and parsed.get("mode") == "live" and parsed.get("status") == "ok",
+    require(isinstance(parsed, dict) and parsed.get("schemaVersion") == 1 and
+            parsed.get("mode") == "live" and parsed.get("status") == "ok",
             f"Invalid live weather data for {path}")
     try:
         checked = datetime.fromisoformat(parsed.get("lastSuccessAt", ""))
@@ -311,6 +314,12 @@ def document(request, path, validity):
     except (TypeError, ValueError) as error:
         raise ValueError(f"Invalid or outdated weather timestamp for {path}") from error
     return parsed
+
+
+def check_alerts(request):
+    alerts = document(request, "/v1/alerts.json", timedelta(minutes=15))
+    require(isinstance(alerts.get("items"), list), "Expected a validated list of active warnings")
+    return alerts
 
 
 def check_feed(request, *, all_counties):
@@ -329,8 +338,7 @@ def check_feed(request, *, all_counties):
         for horizon in ("short", "week"):
             forecast = document(request, f"/v1/towns/{town}/{horizon}.json", timedelta(hours=8))
             require(forecast["town"]["code"] == town and forecast["periods"], f"Missing forecast data for {town}")
-    alerts = document(request, "/v1/alerts.json", timedelta(minutes=15))
-    require(isinstance(alerts.get("items"), list), "Expected a validated list of active warnings")
+    alerts = check_alerts(request)
 
     accept = {"Accept-Encoding": "gzip"}
     status, headers, payload = request("/v1/catalog.json", headers=accept)
@@ -442,7 +450,7 @@ def restore_services(original, created, replaced, previous, nginx_changes):
             run("systemctl", "start", unit)
 
 
-def pause_collectors(original, jobs):
+def prepare_collectors(original, jobs):
     paused = []
     try:
         for timer in TIMERS:
@@ -451,10 +459,52 @@ def pause_collectors(original, jobs):
                 paused.append(timer)
         require(not any(run("systemctl", "is-active", unit, allowed=(0, 3, 4)) in ("active", "activating", "deactivating")
                         for unit in jobs), "A weather collector is running; retry after it finishes")
-    except (ValueError, OSError, subprocess.SubprocessError):
+        refresh_alerts = original[WEB][1] and alerts_are_stale()
+        if refresh_alerts:
+            wait_for_alert_retry()
+        return refresh_alerts
+    except (ValueError, OSError, http.client.HTTPException, subprocess.SubprocessError):
         for timer in paused:
             run("systemctl", "start", timer)
         raise
+
+
+def wait_for_alert_retry():
+    # The state files belong to the collector. Read them with its permissions and
+    # return only the latest retry time to the origin helper.
+    deadline = run("runuser", "-u", ACCOUNT, "--", "/usr/bin/python3", "-I", "-c", """
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+
+deadline = datetime.now(timezone.utc)
+for dataset in ("W-C0033-001", "W-C0033-002"):
+    path = Path("/var/lib/taiwan-weather/resources") / (dataset + ".json")
+    try:
+        with path.open("rb") as source:
+            size_limit = 32 * 1024 * 1024
+            raw = source.read(size_limit + 1)
+    except FileNotFoundError:
+        continue
+    if len(raw) > size_limit:
+        raise ValueError("Warning collector state exceeded the size limit")
+    retry_at = json.loads(raw).get("attemptAfter")
+    if retry_at is not None:
+        deadline = max(deadline, datetime.fromisoformat(retry_at))
+print(deadline.isoformat())
+""", timeout=10)
+    seconds = (datetime.fromisoformat(deadline) - datetime.now(timezone.utc)).total_seconds()
+    require(seconds <= ALERT_RETRY_WAIT_SECONDS, f"Warning collector is backed off until {deadline}")
+    if seconds > 0:
+        time.sleep(seconds)
+
+
+def alerts_are_stale():
+    try:
+        check_alerts(http_request)
+        return False
+    except ValueError:
+        return True
 
 
 def install_units(bundle, created):
@@ -582,7 +632,7 @@ def install_release(bundle, candidate, mode, stream):
         previous = Path(recovery) / "binary" if verified_release else None
         if previous is not None:
             os.link(INSTALL, previous)
-        pause_collectors(original, jobs)
+        refresh_alerts = prepare_collectors(original, jobs)
         try:
             install_units(bundle, created)
             publish_file(INSTALL, (bundle / BINARY).read_bytes(), 0o755)
@@ -591,6 +641,8 @@ def install_release(bundle, candidate, mode, stream):
             if not original[WEB][1]:
                 for unit in COLLECTORS:
                     run("systemctl", "start", unit, timeout=920)
+            elif refresh_alerts:
+                run("systemctl", "start", ALERT_COLLECTOR, timeout=920)
             run("systemctl", "restart", WEB)
             weather = retry(lambda: check_feed(http_request, all_counties=True))
             nginx_changes = True

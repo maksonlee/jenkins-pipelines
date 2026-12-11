@@ -1,6 +1,6 @@
 import gzip
 import hashlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.message import Message
 from io import BytesIO
 import json
@@ -9,7 +9,7 @@ import tarfile
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import release_ops as ops
 
@@ -75,6 +75,7 @@ class LiveFeedTest(unittest.TestCase):
     def setUp(self):
         now = datetime.now(timezone.utc).isoformat()
         self.base = {"schemaVersion": 1, "mode": "live", "status": "ok", "lastSuccessAt": now, "checkedAt": now}
+        self.alerts = {**self.base, "items": []}
         self.counties = ["63000", "64000", "09020", *(f"{index:05d}" for index in range(19))]
         self.codes = ["63000050", "64000010", "09020010", *(f"{index:08d}" for index in range(365))]
         self.forecast = {**self.base, "coverage": "nationwide", "towns": [{"code": code} for code in self.codes],
@@ -87,7 +88,7 @@ class LiveFeedTest(unittest.TestCase):
         if path.endswith("/catalog.json"):
             data = self.forecast
         elif path == "/v1/alerts.json":
-            data = {**self.base, "items": []}
+            data = self.alerts
         elif path.startswith("/v1/observations/"):
             data = {**self.base, "countyCode": path.rsplit("/", 1)[-1][:-5], "stations": [{}]}
         elif path.startswith("/v1/towns/"):
@@ -123,13 +124,111 @@ class LiveFeedTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exposed a private"):
             ops.check_feed(self.request, all_counties=False)
 
+    def test_active_upgrade_refreshes_stale_alerts_before_health_checks(self):
+        cases = (("ok", True, True), ("ok", False, True), ("stale", False, True),
+                 ("stale", False, False), ("stale", False, None))
+        for status, fresh, synchronized in cases:
+            with self.subTest(status=status, fresh=fresh, synchronized=synchronized), tempfile.TemporaryDirectory() as work:
+                directory = Path(work)
+                bundle = directory / "bundle"
+                bundle.mkdir()
+                (bundle / ops.BINARY).write_bytes(b"new publisher")
+                installed = directory / ops.BINARY
+                installed.write_bytes(b"old publisher")
+                certificate = directory / "live" / ops.HOST / "fullchain.pem"
+                certificate.parent.mkdir(parents=True)
+                certificate.touch()
+                self.alerts["status"] = status
+                last_success = self.base["lastSuccessAt"] if fresh else "2020-01-01T00:00:00+00:00"
+                self.alerts["lastSuccessAt"] = last_success
+
+                def system(*args, **_kwargs):
+                    if args == ("systemctl", "start", ops.ALERT_COLLECTOR):
+                        self.assertEqual(installed.read_bytes(), b"new publisher")
+                        if not synchronized:
+                            raise ValueError("Warning synchronization failed")
+                        self.alerts = {**self.base, "items": []}
+                    return "inactive" if args[:2] == ("systemctl", "is-active") else ""
+
+                def publish_file(path, data, _mode):
+                    staged = path.with_name(f".{path.name}-fixture")
+                    staged.write_bytes(data)
+                    staged.replace(path)
+
+                def check_deadline():
+                    self.assertEqual(installed.read_bytes(), b"old publisher")
+                    if synchronized is None:
+                        raise ValueError("Warning retry deadline is outside the wait window")
+
+                candidate = {"binarySha256": ops.digest(bundle / ops.BINARY)}
+                with (patch.multiple(ops, INSTALL=installed, CERTBOT=directory, http_request=self.request,
+                                     origin_request=self.request),
+                      patch.object(ops, "verified_local_account"), patch.object(ops, "nginx_ready"),
+                      patch.object(ops, "metadata"), patch.object(ops, "checked_directory"),
+                      patch.object(ops, "verify_units"),
+                      patch.object(ops, "install_units"), patch.object(ops, "configure_nginx"),
+                      patch.object(ops, "origin_certificate", return_value="cert"),
+                      patch.object(ops, "publish_file", side_effect=publish_file),
+                      patch.object(ops, "wait_for_alert_retry", side_effect=check_deadline) as wait,
+                      patch.object(ops, "wait_for_public") as public,
+                      patch.object(ops, "systemd_state", return_value=(True, True)),
+                      patch.object(ops, "run", side_effect=system) as commands):
+                    if synchronized:
+                        result = ops.install_release(bundle, candidate, "activate-production", None)
+                        self.assertEqual(result["weather"]["activeAlerts"], 0)
+                        self.assertEqual(installed.read_bytes(), b"new publisher")
+                        public.assert_called_once()
+                    else:
+                        message = "outside the wait window" if synchronized is None else "Warning synchronization failed"
+                        with self.assertRaisesRegex(ValueError, message):
+                            ops.install_release(bundle, candidate, "activate-production", None)
+                        self.assertEqual(installed.read_bytes(), b"old publisher")
+                        self.assertTrue(all(call("systemctl", "start", timer) in commands.mock_calls
+                                            for timer in ops.TIMERS))
+                        public.assert_not_called()
+
+                refresh = call("systemctl", "start", ops.ALERT_COLLECTOR, timeout=920)
+                if fresh:
+                    wait.assert_not_called()
+                    self.assertNotIn(refresh, commands.mock_calls)
+                elif synchronized is None:
+                    wait.assert_called_once_with()
+                    self.assertNotIn(refresh, commands.mock_calls)
+                    self.assertFalse(any(entry.args[-1] == ops.WEB for entry in commands.mock_calls))
+                else:
+                    wait.assert_called_once_with()
+                    self.assertEqual(commands.mock_calls.count(refresh), 1)
+                    alert_timer_stop = commands.mock_calls.index(call("systemctl", "stop", "taiwan-weather-alerts.timer"))
+                    self.assertLess(alert_timer_stop, commands.mock_calls.index(refresh))
+
+
+class WarningRetryTests(unittest.TestCase):
+    def test_waits_for_a_nearby_deadline_without_waiting_for_a_long_backoff(self):
+        now = datetime.now(timezone.utc)
+        for seconds, waits in ((-1, False), (15, True), (120, False)):
+            deadline = (now + timedelta(seconds=seconds)).isoformat()
+            with (self.subTest(seconds=seconds), patch.object(ops, "run", return_value=deadline) as command,
+                  patch.object(ops.time, "sleep") as sleep, patch.object(ops, "datetime", wraps=datetime) as clock):
+                clock.now.return_value = now
+                if seconds > ops.ALERT_RETRY_WAIT_SECONDS:
+                    with self.assertRaisesRegex(ValueError, "Warning collector is backed off until"):
+                        ops.wait_for_alert_retry()
+                else:
+                    ops.wait_for_alert_retry()
+                if waits:
+                    sleep.assert_called_once_with(seconds)
+                else:
+                    sleep.assert_not_called()
+                self.assertEqual(command.call_args.args[:7],
+                                 ("runuser", "-u", ops.ACCOUNT, "--", "/usr/bin/python3", "-I", "-c"))
+
 
 class TimerTests(unittest.TestCase):
     def test_running_collector_restores_timers_without_restarting_feed(self):
         prior = {timer: (True, True) for timer in ops.TIMERS}
         with patch.object(ops, "run", side_effect=("", "", "", "", "activating", "", "", "", "")) as run:
             with self.assertRaisesRegex(ValueError, "collector is running"):
-                ops.pause_collectors(prior, ops.COLLECTORS)
+                ops.prepare_collectors(prior, ops.COLLECTORS)
         self.assertEqual([entry.args for entry in run.call_args_list[-4:]],
                          [("systemctl", "start", timer) for timer in ops.TIMERS])
         self.assertNotIn(ops.WEB, (entry.args[-1] for entry in run.call_args_list))
