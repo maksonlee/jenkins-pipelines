@@ -7,5 +7,6 @@ androidRelease(
     tracks: ['internal'],
     releaseStatuses: ['draft'],
     saveDefaultListing: true,
+    defaultListingStatuses: ['draft', 'completed'],
     verifyUploadCertificate: true
 )

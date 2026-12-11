@@ -196,12 +196,15 @@ class DefaultListingTest(unittest.TestCase):
         self.assertIsNone(self.play.edit)
 
     def test_explicit_submit_uses_guarded_review_commit_and_verifies_readback(self):
+        self.play.committed['/tracks']['tracks'].append({
+            'track': 'alpha', 'releases': [{'versionCodes': ['1'], 'status': 'draft'}],
+        })
         original = copy.deepcopy(self.play.committed)
         output = self.run_listing(cli=True, operation='submit')
         commit_path = '/edits/test-edit:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW'
         self.assertEqual(self.play.commits(), [('POST', commit_path)])
         self.assertIn('Play Default listing review submission accepted.', output)
-        self.assertIn('Play Default listing readback verified:', output)
+        self.assertRegex(output, r'Play Default listing readback verified: .*Internal completed versionCode 1')
         self.assertNotIn('save-only commit accepted', output)
         self.assertEqual(sum(path == '/edits' for _, path, _, _ in self.play.calls), 2)
         for path in ('/details', '/tracks', '/tracks/internal', '/bundles', '/apks'):

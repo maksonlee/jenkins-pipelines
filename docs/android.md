@@ -216,13 +216,15 @@ AAB and verification evidence. Publishing also requires the Play app and its
 upload key registration. Approval is specific to an Internal draft of the
 verified bundle and its release notes.
 
-Choose `PLAY_TRACK=default-listing`, `PLAY_RELEASE_STATUS=draft`, and a full
-`GIT_REF` on `main` to prepare the English, Traditional Chinese and Simplified
-Chinese listings from `app/src/main/play/listings`. With `PUBLISH_TO_PLAY=true`,
-the approval shows the source commit and listing plan checksum. Provide the
-version code and AAB checksum of the existing Internal draft. Choose `submit`
-to send the listing and any queued changes for this app for review. The job
-verifies the existing release and applies the approved listing operation.
+Choose `PLAY_TRACK=default-listing` and a full `GIT_REF` on `main` to prepare
+the English, Traditional Chinese and Simplified Chinese listings from
+`app/src/main/play/listings`. `PLAY_RELEASE_STATUS` stays at `draft`, the
+status for new bundle releases. With `PUBLISH_TO_PLAY=true`, the listing approval
+shows the source commit and listing plan checksum. Select the existing Play
+Internal status (`draft` or `completed`) in `INTERNAL_STATUS` and provide
+the version code and AAB checksum. Choose `submit` to send the listing and any
+queued changes for this app for review. The job verifies the existing release
+and applies the approved listing operation.
 
 ### Prepare listings for an existing Internal release
 

@@ -36,7 +36,10 @@ def call(Map cfg) {
             choice(name: 'PLAY_TRACK', choices: config.tracks + config.metadataOperations,
                 description: config.metadataOperations ? 'Google Play track or project metadata operation' :
                     'Google Play API track ID')
-            choice(name: 'PLAY_RELEASE_STATUS', choices: config.releaseStatuses, description: 'Google Play release status')
+            choice(name: 'PLAY_RELEASE_STATUS', choices: config.releaseStatuses,
+                description: config.defaultListingStatuses ?
+                    'New bundle release status. Default listing approval asks for the existing Internal release status.' :
+                    'Google Play release status')
         }
 
         stages {
@@ -256,25 +259,34 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                 steps {
                     script {
                         if (params.PLAY_TRACK == 'default-listing') {
+                            def listingParameters = [
+                                choice(name: 'LISTING_OPERATION', choices: ['save', 'submit'],
+                                    description: 'Submit sends this listing and any additional queued changes for this app for review'),
+                                string(name: 'VERSION_CODE', description: 'VersionCode of the verified existing Internal release'),
+                                string(name: 'AAB_SHA256', description: 'SHA-256 of the verified existing Internal bundle')
+                            ]
+                            def statusPrompt = "The existing Internal release must have status ${params.PLAY_RELEASE_STATUS}."
+                            if (config.defaultListingStatuses) {
+                                listingParameters.add(choice(name: 'INTERNAL_STATUS', choices: config.defaultListingStatuses,
+                                    description: 'Current status of the existing Internal release to verify'))
+                                statusPrompt = 'Choose the current status of the existing Internal release to verify.'
+                            }
                             def target = input(id: 'ApproveDefaultListing',
                                 message: "Approve the Default store listing for ${config.packageName} in en-US, zh-TW and zh-CN " +
-                                    "from ${env.RELEASE_COMMIT}, listing plan SHA-256 ${env.PLAY_LISTING_PLAN_SHA256}, " +
-                                    "against the existing Internal release with status ${params.PLAY_RELEASE_STATUS}. " +
+                                    "from ${env.RELEASE_COMMIT}, listing plan SHA-256 ${env.PLAY_LISTING_PLAN_SHA256}. " +
+                                    "${statusPrompt} " +
                                     'Select save to keep changes out of review. Select submit to send these listing changes ' +
                                     "and any queued Play Console changes for this app for review.",
-                                parameters: [
-                                    choice(name: 'LISTING_OPERATION', choices: ['save', 'submit'],
-                                        description: 'Submit sends this listing and any additional queued changes for this app for review'),
-                                    string(name: 'VERSION_CODE', description: 'VersionCode of the verified existing Internal release'),
-                                    string(name: 'AAB_SHA256', description: 'SHA-256 of the verified existing Internal bundle')
-                                ])
+                                parameters: listingParameters)
+                            def existingStatus = config.defaultListingStatuses ? target.INTERNAL_STATUS : params.PLAY_RELEASE_STATUS
                             if (!(target.LISTING_OPERATION in ['save', 'submit']) ||
+                                !(existingStatus in (config.defaultListingStatuses ?: config.releaseStatuses)) ||
                                 !(target.VERSION_CODE ==~ /^[1-9][0-9]*$/) || !(target.AAB_SHA256 ==~ /^[0-9a-f]{64}$/)) {
-                                error 'Expected an explicit listing operation, existing Internal versionCode and AAB SHA-256'
+                                error 'Expected a listing operation and the existing Internal status, versionCode and AAB SHA-256'
                             }
                             env.PLAY_LISTING_VERSION_CODE = target.VERSION_CODE
                             env.PLAY_LISTING_AAB_SHA256 = target.AAB_SHA256
-                            env.PLAY_LISTING_INTERNAL_STATUS = params.PLAY_RELEASE_STATUS
+                            env.PLAY_LISTING_INTERNAL_STATUS = existingStatus
                             env.PLAY_LISTING_OPERATION = "${target.LISTING_OPERATION}-default"
                             return
                         }
@@ -364,6 +376,7 @@ def androidReleaseConfig(Map cfg) {
         verifyInitialListing     : cfg.verifyInitialListing == true,
         updateDraftListing       : cfg.updateDraftListing == true,
         saveDefaultListing       : cfg.saveDefaultListing == true,
+        defaultListingStatuses   : (cfg.defaultListingStatuses ?: []) as List,
         dataSafetyPath           : (cfg.dataSafetyPath ?: '') as String,
         privacyPolicyUrl         : (cfg.privacyPolicyUrl ?: '') as String,
         forbiddenPaths           : (cfg.forbiddenPaths ?: []) as List,
@@ -406,7 +419,10 @@ def androidReleaseConfig(Map cfg) {
             error "androidRelease: unsupported track '${track}'"
         }
     }
-    config.releaseStatuses.each { status ->
+    if (config.defaultListingStatuses && !config.saveDefaultListing) {
+        error 'androidRelease: defaultListingStatuses requires saveDefaultListing'
+    }
+    (config.releaseStatuses + config.defaultListingStatuses).each { status ->
         if (!(status in ['completed', 'draft'])) {
             error "androidRelease: unsupported release status '${status}'"
         }

@@ -180,17 +180,42 @@ class AndroidReleaseContractTest(unittest.TestCase):
         self.assertCountEqual(enabled, ["chinese-almanac", "ijing-learning"])
         self.assertIn("config.saveDefaultListing ? ['default-listing'] : []", STEP)
         self.assertIn("GIT_REF must be a full commit SHA for a default store listing save", STEP)
-        approval = STEP.index("input(id: 'ApproveDefaultListing'")
+        listing_stage = STEP.index("stage('Approve Play listing update')")
+        inputs = STEP.index("if (params.PLAY_TRACK == 'default-listing') {", listing_stage)
+        approval = STEP.index("input(id: 'ApproveDefaultListing'", inputs)
         dispatch = STEP.index('env.PLAY_LISTING_OPERATION = "${target.LISTING_OPERATION}-default"')
         update = STEP.index("stage('Update Play listing')")
         self.assertLess(approval, dispatch)
         self.assertLess(dispatch, update)
-        self.assertIn("choice(name: 'LISTING_OPERATION', choices: ['save', 'submit']", STEP[approval:dispatch])
+        self.assertIn("choice(name: 'LISTING_OPERATION', choices: ['save', 'submit']", STEP[inputs:approval])
         self.assertIn("any queued Play Console changes for this app for review", STEP[approval:dispatch])
         for stage in ("Test, lint, build & sign AAB", "Verify AAB", "Publish to Google Play"):
             declaration = STEP.index(f"stage('{stage}')")
             condition = next(line for line in STEP[declaration:].splitlines() if "when {" in line)
             self.assertIn("params.PLAY_TRACK in config.tracks", condition)
+
+    def test_ijing_completed_listing_status_is_separate_from_bundle_release_status(self):
+        jobs = ROOT / "Jenkinsfile/android"
+        ijing = (jobs / "ijing-learning/release/Jenkinsfile").read_text(encoding="utf-8")
+        almanac = (jobs / "chinese-almanac/release/Jenkinsfile").read_text(encoding="utf-8")
+        self.assertIn("releaseStatuses: ['draft']", ijing)
+        self.assertIn("defaultListingStatuses: ['draft', 'completed']", ijing)
+        self.assertNotIn("defaultListingStatuses", almanac)
+        self.assertIn("choice(name: 'PLAY_RELEASE_STATUS', choices: config.releaseStatuses,", STEP)
+        resolve = STEP[STEP.index("stage('Resolve release')"):STEP.index("stage('Fetch code')")]
+        self.assertIn("!(params.PLAY_RELEASE_STATUS in config.releaseStatuses)", resolve)
+        self.assertIn("releaseStatus: params.PLAY_RELEASE_STATUS,", STEP)
+
+        approval = STEP[STEP.index("stage('Approve Play listing update')"):STEP.index("stage('Update Play listing')")]
+        self.assertIn("if (config.defaultListingStatuses) {", approval)
+        self.assertIn("choice(name: 'INTERNAL_STATUS', choices: config.defaultListingStatuses,", approval)
+        self.assertIn(
+            "def existingStatus = config.defaultListingStatuses ? target.INTERNAL_STATUS : params.PLAY_RELEASE_STATUS",
+            approval,
+        )
+        self.assertIn("!(existingStatus in (config.defaultListingStatuses ?: config.releaseStatuses))", approval)
+        self.assertIn("env.PLAY_LISTING_INTERNAL_STATUS = existingStatus", approval)
+        self.assertIn("status: env.PLAY_LISTING_INTERNAL_STATUS, operation: env.PLAY_LISTING_OPERATION", STEP)
 
     def test_default_listing_shell_passes_the_approved_operation_and_cleans_up_on_failure(self):
         self.exe("python3", """set -eu
