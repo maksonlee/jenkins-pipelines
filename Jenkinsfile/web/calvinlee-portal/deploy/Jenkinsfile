@@ -1,0 +1,23 @@
+@Library('jenkins-shared-lib') _
+
+// Manual deployment of maksonlee/calvinlee-portal. Package the selected commit's public pages and assets.
+staticSiteDeploy(
+    site: 'calvinlee-portal',
+    repo: 'calvinlee-portal',
+    url: 'https://www.calvinlee.me',
+    trackedPublic: true,
+    statusChecks: [
+        '/': 200, '/works': 301, '/works/': 200, '/robots.txt': 200, '/sitemap.xml': 200,
+        '/this-page-does-not-exist': 404
+    ],
+    sameFiles: [
+        '/': 'index.html',
+        '/works/': 'works/index.html',
+        '/robots.txt': 'robots.txt',
+        '/sitemap.xml': 'sitemap.xml',
+        '/assets/favicon.svg': 'assets/favicon.svg',
+        '/assets/site.js': 'assets/site.js',
+        '/assets/styles.css': 'assets/styles.css',
+        '/assets/images/calvin-little-world-hero.webp': 'assets/images/calvin-little-world-hero.webp'
+    ]
+)

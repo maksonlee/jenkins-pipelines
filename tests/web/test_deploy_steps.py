@@ -1,5 +1,6 @@
 """The shared deployment steps: the release checkout and the static-site deployment script, with a fake origin."""
 
+import json
 import os
 import re
 import subprocess
@@ -103,7 +104,8 @@ class StaticSiteDeployTest(Workspace):
                          set(re.findall(r"^([a-z]+)\)$", DEPLOY, re.M)))
         self.assertNotIn("githubPush", STEP)
         jobs = [p for p in (ROOT / "Jenkinsfile").rglob("Jenkinsfile") if "staticSiteDeploy(" in p.read_text(encoding="utf-8")]
-        self.assertEqual(sorted(p.parent.parent.name for p in jobs), ["readerplay", "share-notes", "typing-practice"])
+        self.assertEqual(sorted(p.parent.parent.name for p in jobs),
+                         ["calvinlee-portal", "readerplay", "share-notes", "typing-practice"])
 
     def test_activation_checks_the_public_site_and_fails_closed(self):
         built = "built bytes\n"
@@ -138,6 +140,89 @@ class StaticSiteDeployTest(Workspace):
         self.assertTrue((self.workspace / "evidence/rollback.json").exists())
         self.assertNotEqual(self.step("delete").returncode, 0)
 
+
+class TrackedPublicDeployTest(Workspace):
+    def setUp(self):
+        super().setUp()
+        self.source = self.workspace / "source"
+        self.source.mkdir()
+        self.git("init", "--quiet", "-b", "main")
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", "-c", "user.name=Fixture", "-c", "user.email=ci@example.invalid", *args],
+            cwd=self.source, capture_output=True, check=True, text=True,
+        ).stdout.strip()
+
+    def step(self, name, commit, **settings):
+        return self.run_bash(DEPLOY, {
+            "SITE_NAME": "calvinlee-portal", "SITE_TRACKED_PUBLIC": "true",
+            "HELPER": str(ROOT / "resources/web/static_site_release.py"), "ORIGIN": "ubuntu@origin.invalid",
+            "EVIDENCE": "evidence", "DEPLOY_STEP": name, "RELEASE_COMMIT": commit, **settings,
+        })
+
+    def test_package_uses_only_public_blobs_from_the_requested_commit(self):
+        public = ("index.html", "404.html", "works/index.html", "robots.txt", "sitemap.xml",
+                  "assets/styles.css", "assets/images/works/2026/art.WebP")
+        private = (".gitignore", "README.md", "deploy/nginx/calvinlee.conf", "scripts/preview.py",
+                   "tests/browser.test.cjs", "works/draft.html", "assets/build.json", "assets/.preview/art.webp",
+                   "assets/images/works/2026/Originals/art.webp", "assets/.private.js")
+        for name in public + private:
+            path = self.source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(f"Committed {name}\n".encode())
+        (self.source / ".gitattributes").write_text("/index.html export-ignore\n")
+        self.git("add", ".")
+        self.git("commit", "--quiet", "-m", "Publish the site")
+        commit = self.git("rev-parse", "HEAD")
+        (self.source / "index.html").write_text("Later commit\n")
+        self.git("commit", "--quiet", "-am", "Change the home page")
+        (self.source / "index.html").write_text("Working tree changes\n")
+        (self.source / "assets/local.js").write_text("Untracked content\n")
+
+        extracted = self.step("extract", commit)
+        self.assertEqual(extracted.returncode, 0, extracted.stderr.decode())
+        tree = self.workspace / "build/site"
+        self.assertEqual({p.relative_to(tree).as_posix() for p in tree.rglob("*") if p.is_file()}, set(public))
+        for name in public:
+            self.assertEqual((tree / name).read_bytes(), f"Committed {name}\n".encode())
+
+        self.exe("ssh", 'cat >/dev/null\necho \'{"liveVersion":"content-old","liveContent":"old","staged":[]}\'\n')
+        verified = self.step("package", commit, SITE_TREE="build/site", DEPLOY_MODE="verify-only")
+        self.assertEqual(verified.returncode, 0, verified.stderr.decode())
+        candidate = json.loads((self.workspace / "evidence/candidate.json").read_text())
+        self.assertEqual((candidate["commit"], candidate["files"]), (commit, len(public)))
+        self.assertEqual(candidate["version"], "content-" + candidate["releaseId"].split("-")[1])
+        blocked = self.step("package", commit, SITE_TREE="build/site", DEPLOY_MODE="stage-only",
+                            EXPECTED_RELEASE="a" * 12 + "-" + "b" * 12)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("The built release differs from EXPECTED_RELEASE", blocked.stderr.decode())
+        allowed = self.step("package", commit, SITE_TREE="build/site", DEPLOY_MODE="activate-production",
+                            EXPECTED_RELEASE=candidate["releaseId"])
+        self.assertEqual(allowed.returncode, 0, allowed.stderr.decode())
+
+    def test_a_symlink_cannot_be_packaged_as_a_public_asset(self):
+        assets = self.source / "assets"
+        assets.mkdir()
+        (assets / "image.svg").symlink_to("../README.md")
+        (self.source / "README.md").write_text("Private content\n")
+        self.git("add", ".")
+        self.git("commit", "--quiet", "-m", "Add a symbolic link")
+        result = self.step("extract", self.git("rev-parse", "HEAD"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Public path is not a regular Git file: 'assets/image.svg'", result.stderr.decode())
+
+    def test_a_repository_subdirectory_is_still_extracted(self):
+        directory = self.source / "public"
+        directory.mkdir()
+        (directory / "index.html").write_text("Readerplay\n")
+        (self.source / "README.md").write_text("Private content\n")
+        self.git("add", ".")
+        self.git("commit", "--quiet", "-m", "Add the public directory")
+        result = self.step("extract", self.git("rev-parse", "HEAD"), SITE_NAME="readerplay",
+                           SITE_TRACKED_PUBLIC="false", SITE_DIRECTORY="public")
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertEqual([p.name for p in (self.workspace / "build/site").iterdir()], ["index.html"])
 
 
 class NpmWebBuildTest(Workspace):

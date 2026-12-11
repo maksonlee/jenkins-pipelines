@@ -192,6 +192,58 @@ class ReleaseOpsTest(unittest.TestCase):
 
 
 
+class CalvinleeSiteTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name)
+        self.live = self.base / 'calvinlee'
+        self.live.mkdir()
+        (self.live / 'index.html').write_text('Previous home page\n')
+        (self.live / '.gitignore').write_text('local\n')
+        (self.live / 'README.md').write_text('Previous checkout\n')
+        self.origin = ops.Origin('calvinlee-portal', self.live, self.base / 'releases', self.base / 'lock', privileged=False)
+
+        self.tree = self.base / 'public'
+        for name in ('404.html', 'index.html', 'robots.txt', 'sitemap.xml', 'works/index.html', 'assets/styles.css'):
+            path = self.tree / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f'Public {name}\n')
+
+    def test_public_release_replaces_the_live_tree_and_rollback_restores_legacy_files(self):
+        before = ops.tree_manifest(self.live)
+        output = self.base / 'output'
+        candidate = ops.package('calvinlee-portal', self.tree, COMMIT, output)
+        identifier = candidate['releaseId']
+        status = self.origin.status()
+        self.assertEqual(status, {'liveContent': ops.content_id(before),
+                                  'liveVersion': 'content-' + ops.content_id(before), 'staged': []})
+        staged = self.origin.stage(identifier, COMMIT, output / 'site-release.tar.gz', candidate['archiveSha256'])
+        self.assertEqual(staged['state'], 'staged')
+        self.assertEqual(ops.tree_manifest(self.live), before)
+        activated = self.origin.activate(identifier, COMMIT)
+        self.assertEqual(activated['state'], 'activated')
+        self.assertEqual(ops.tree_manifest(self.live), ops.tree_manifest(self.tree))
+        self.assertEqual(self.origin.status()['liveVersion'], candidate['version'])
+        self.assertEqual(self.origin.rollback(identifier, COMMIT)['state'], 'rolled-back')
+        self.assertEqual(ops.tree_manifest(self.live), before)
+
+    def test_non_public_files_are_refused_both_at_packaging_and_at_the_origin(self):
+        (self.tree / 'README.md').write_text('Private content\n')
+        before = ops.tree_manifest(self.live)
+        with self.assertRaisesRegex(ops.ReleaseError, 'Non-public file in release'):
+            ops.package('calvinlee-portal', self.tree, COMMIT, self.base / 'output')
+
+        archive = self.base / 'site-release.tar.gz'
+        with tarfile.open(archive, 'w:gz') as tar:
+            tar.add(self.tree, arcname='.')
+        identifier = ops.release_id(COMMIT, ops.tree_manifest(self.tree))
+        with self.assertRaisesRegex(ops.ReleaseError, 'Non-public file in release'):
+            self.origin.stage(identifier, COMMIT, archive, ops.file_digest(archive))
+        self.assertEqual(self.origin.status()['staged'], [])
+        self.assertEqual(ops.tree_manifest(self.live), before)
+
+
 class LinkedSiteTest(unittest.TestCase):
     """typing-practice: nginx serves the link `current`, which first points at a release deployed by hand."""
 

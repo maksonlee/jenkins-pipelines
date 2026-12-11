@@ -119,6 +119,21 @@ Jobs that do not follow the layout yet:
 
 These jobs are listed in `jobs/jenkins_jobs.groovy` too, so the seed can recreate them.
 
+### Calvinlee Portal
+
+`web/calvinlee-portal/ci` runs the portal's Python preview tests and Node browser tests against
+its preview server on loopback. It checks the tip of `main` on push and accepts a full SHA on
+`main` for manual verification. The test image installs the locked Playwright package to match
+the Chromium in the pinned Playwright base. The tests run without container networking. CI
+archives the source and pipeline commits, tool versions and test logs. Start CI once after
+creating the jobs so the GitHub plugin can match push events to the repository.
+
+`web/calvinlee-portal/deploy` uses `staticSiteDeploy` to package tracked public pages and assets
+from the commit selected by `GIT_REF`. `verify-only` reports the release ID and origin state.
+Set `EXPECTED_RELEASE` to that ID for `stage-only` or `activate-production`. Activation requires
+approval, syncs the staged files to the web root, checks public response statuses and file contents,
+and restores the previous web root if a check fails. Changes to the nginx site configuration are installed by hand.
+
 ### IP Location
 
 The `web/ip-location/ci` job checks the locked Rust workspace and runs the frontend browser

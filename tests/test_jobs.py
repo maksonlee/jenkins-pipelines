@@ -51,6 +51,10 @@ class JobDefinitionTest(unittest.TestCase):
         # The seed job creates the others, so it is the only job that has to be created by hand.
         self.assertEqual(found - per_project - listed, {"admin/seed-jobs"})
 
+    def test_calvinlee_portal_has_separate_ci_and_deploy_jobs(self):
+        self.assertIn(("web/calvinlee-portal", ["ci"], "calvinlee-portal", "web"), entries())
+        self.assertIn("web/calvinlee-portal/deploy", STANDALONE.findall(DSL))
+
     def test_a_jenkinsfile_that_uses_the_library_loads_it(self):
         # groovyc cannot see this: an unloaded step only fails in Jenkins, as "No such property".
         steps = {path.stem for path in (ROOT / "vars").glob("*.groovy")}

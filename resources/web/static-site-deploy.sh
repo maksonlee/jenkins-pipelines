@@ -2,7 +2,7 @@
 # One step of a static-site deployment (vars/staticSiteDeploy.groovy), chosen by DEPLOY_STEP. The origin helper
 # static_site_release.py (HELPER) runs locally for `package` and as root over SSH on ORIGIN for everything else;
 # nothing is installed on the origin. Every result is kept under EVIDENCE.
-#   extract    SITE_DIRECTORY of RELEASE_COMMIT in ./source becomes build/site
+#   extract    SITE_DIRECTORY or the site's tracked public files from RELEASE_COMMIT become build/site
 #   package    SITE_TREE becomes the release archive; reads what is live; with a mode other than verify-only the
 #              release ID must equal EXPECTED_RELEASE
 #   stage      copies the archive to the origin and unpacks it beside the site
@@ -19,8 +19,12 @@ origin() {  # helper arguments
 
 case "$DEPLOY_STEP" in
 extract)
-    mkdir -p build/site
-    git -C source archive "${RELEASE_COMMIT:?}" "${SITE_DIRECTORY:?}" | tar -x -C build/site --strip-components=1
+    if [[ "${SITE_TRACKED_PUBLIC:-}" == true ]]; then
+        python3 "$HELPER" "$SITE_NAME" extract source "${RELEASE_COMMIT:?}" build/site
+    else
+        mkdir -p build/site
+        git -C source archive "${RELEASE_COMMIT:?}" "${SITE_DIRECTORY:?}" | tar -x -C build/site --strip-components=1
+    fi
     ;;
 package)
     mkdir -p "$EVIDENCE"

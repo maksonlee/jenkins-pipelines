@@ -1,7 +1,7 @@
 """Package, stage, activate and roll back a release of a static site that is served from one directory.
 
-Sites: share-notes (the Flutter web build), readerplay (the repository's public/ directory) and typing-practice
-(the Vite build). The first argument names the site. Locally (`package`) this turns the built tree into a
+The first argument names the site. Locally, `extract` selects the public files of a tracked site, and `package`
+turns the resulting tree or a build into a
 tarball with a manifest and a release ID derived from the commit and the manifest. On the origin it runs as root
 over SSH (`status`, `stage`, `activate`, `rollback`): staging unpacks the release beside the site. For a site served
 from a directory, activation copies the live files aside and then syncs the release into the live directory, and a
@@ -33,6 +33,12 @@ SITES = {
     'readerplay': {
         'live': '/var/www/html/readerplay', 'store': '/var/www/html/readerplay-releases', 'owner': 'root:root',
         'required': ('index.html', 'home.js', 'home.css', 'sw.js'),
+    },
+    'calvinlee-portal': {
+        'live': '/var/www/html/calvinlee', 'store': '/var/www/calvinlee-releases', 'owner': 'www-data:www-data',
+        # The public pages and asset types match the portal's scripts/preview.py.
+        'required': ('404.html', 'index.html', 'robots.txt', 'sitemap.xml', 'works/index.html'),
+        'publicAssetExtensions': {'.css', '.js', '.jpg', '.jpeg', '.png', '.webp', '.svg', '.ico'},
     },
     # nginx serves the link `current`, and activation points it at <store>/<id>/site. The first release was deployed
     # by hand as releases/d946db018545b0004a38; that name is not a release ID, so it is never pruned.
@@ -103,6 +109,44 @@ def site_settings(site):
     return SITES[site]
 
 
+def is_public_file(settings, name):
+    path = PurePosixPath(name)
+    return name in settings['required'] or (
+        path.parts[:1] == ('assets',)
+        and path.suffix.lower() in settings['publicAssetExtensions']
+        and all(not part.startswith('.') and part.lower() != 'originals' for part in path.parts)
+        and '\n' not in name and '\r' not in name
+    )
+
+
+def check_public_files(settings, entries):
+    if 'publicAssetExtensions' in settings:
+        for name in entries:
+            require(is_public_file(settings, name), f'Non-public file in release: {name!r}')
+
+
+def extract_public(site, source, commit, tree):
+    settings = site_settings(site)
+    require('publicAssetExtensions' in settings, 'This site has no tracked public-file rules')
+    require(re.fullmatch(r'[0-9a-f]{40}', commit or '') is not None, 'Expected a full commit SHA')
+    git = ['git', '-C', source]
+    listing = subprocess.check_output([*git, 'ls-tree', '-rz', '--full-tree', commit])
+    tree = Path(tree)
+    tree.mkdir(parents=True)
+    for entry in listing.split(b'\0')[:-1]:
+        metadata, raw_name = entry.split(b'\t', 1)
+        name = os.fsdecode(raw_name)
+        if not is_public_file(settings, name):
+            continue
+        mode, _, oid = metadata.decode('ascii').split()
+        require(mode in ('100644', '100755'), f'Public path is not a regular Git file: {name!r}')
+        target = tree / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Read Git's blob bytes directly, independently of the checkout and Git archive attributes.
+        with target.open('xb') as file:
+            subprocess.run([*git, 'cat-file', 'blob', oid], stdout=file, check=True)
+
+
 def pin_service_worker_version(tree):
     """Replace the build's random serviceWorkerVersion with one derived from the other files; returns it, or None
     when flutter_bootstrap.js has none (Flutter plans to remove its service worker)."""
@@ -120,11 +164,13 @@ def pin_service_worker_version(tree):
 
 def package(site, tree, commit, output):
     tree, output = Path(tree).resolve(), Path(output).resolve()
-    for name in site_settings(site)['required']:
+    settings = site_settings(site)
+    for name in settings['required']:
         require((tree / name).is_file(), f'The release has no {name}')
-    if site_settings(site).get('pinServiceWorkerVersion'):
+    if settings.get('pinServiceWorkerVersion'):
         pin_service_worker_version(tree)
     entries = tree_manifest(tree)
+    check_public_files(settings, entries)
     output.mkdir(parents=True, exist_ok=True)
     archive = output / 'site-release.tar.gz'
     with tarfile.open(archive, 'w:gz') as tar:
@@ -211,6 +257,7 @@ class Origin:
 
     def verify(self, directory, identifier, commit):
         entries = tree_manifest(directory / 'site')
+        check_public_files(site_settings(self.site), entries)
         require(release_id(commit, entries) == identifier, 'Release files differ from the release ID')
         return entries
 
@@ -343,6 +390,9 @@ class Origin:
 
 def main(argv):
     try:
+        if len(argv) == 6 and argv[2] == 'extract':
+            extract_public(argv[1], argv[3], argv[4], argv[5])
+            return 0
         if len(argv) == 6 and argv[2] == 'package':
             result = package(argv[1], argv[3], argv[4], argv[5])
         elif len(argv) >= 3:
@@ -356,9 +406,10 @@ def main(argv):
             else:
                 raise ReleaseError('Unknown command')
         else:
-            raise ReleaseError('Usage: static_site_release.py SITE package TREE COMMIT OUTPUT | SITE status | '
+            raise ReleaseError('Usage: static_site_release.py SITE extract SOURCE COMMIT TREE | '
+                               'SITE package TREE COMMIT OUTPUT | SITE status | '
                                'SITE stage ID COMMIT ARCHIVE SHA256 | SITE activate ID COMMIT | SITE rollback ID COMMIT')
-    except (ReleaseError, OSError, tarfile.TarError, UnicodeDecodeError) as error:
+    except (ReleaseError, OSError, subprocess.CalledProcessError, tarfile.TarError, UnicodeError) as error:
         print(f'site release refused: {error}', file=sys.stderr)
         return 1
     print(json.dumps(result))

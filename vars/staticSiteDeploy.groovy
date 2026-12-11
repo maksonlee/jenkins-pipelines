@@ -10,6 +10,7 @@
 // fails. The origin helper resources/web/static_site_release.py knows each site's directories by its name and is
 // sent over SSH on every run; the agent logs in with its own SSH key. nginx is not managed. See docs/jobs.md.
 //   directory     the site is this top-level directory of the repository, or
+//   trackedPublic the site is the set of tracked public files defined in the origin helper, or
 //   flutterWeb    the site is the project's Flutter web build (resources/web/flutter-web-build.sh), or
 //   npmScripts    the site is what these npm scripts of a Node project build, run in order after `npm ci`
 //                 (resources/web/npm-web-build.sh); npmOutput (default dist) is the directory they build
@@ -81,7 +82,10 @@ def call(Map cfg) {
                                         sh libraryResource('web/npm-web-build.sh')
                                     }
                                 } else {
-                                    staticSiteDeployStep(config, 'extract', ["SITE_DIRECTORY=${config.directory}"])
+                                    staticSiteDeployStep(config, 'extract', [
+                                        "SITE_DIRECTORY=${config.directory ?: ''}",
+                                        "SITE_TRACKED_PUBLIC=${config.trackedPublic}"
+                                    ])
                                 }
                                 // Pass parameters explicitly: a job's first build has no parameter environment variables.
                                 staticSiteDeployStep(config, 'package', [
@@ -172,6 +176,7 @@ def staticSiteDeployConfig(Map cfg) {
         url                : cfg.url as String,
         origin             : (cfg.origin ?: 'ubuntu@app.maksonlee.com') as String,
         directory          : cfg.directory as String,
+        trackedPublic      : cfg.trackedPublic == true,
         flutterWeb         : cfg.flutterWeb == true,
         npmScripts         : cfg.npmScripts == null ? null : (cfg.npmScripts as List),
         npmOutput          : (cfg.npmOutput ?: 'dist') as String,
@@ -196,9 +201,10 @@ def staticSiteDeployConfig(Map cfg) {
     if (!(config.origin ==~ /^[a-z_][a-z0-9_-]*@[a-z0-9][a-z0-9.-]*$/)) {
         error "staticSiteDeploy: invalid origin '${config.origin}'"
     }
-    int sources = (config.directory != null ? 1 : 0) + (config.flutterWeb ? 1 : 0) + (config.npmScripts != null ? 1 : 0)
+    int sources = (config.directory != null ? 1 : 0) + (config.trackedPublic ? 1 : 0) +
+        (config.flutterWeb ? 1 : 0) + (config.npmScripts != null ? 1 : 0)
     if (sources != 1) {
-        error 'staticSiteDeploy: set one of directory, flutterWeb: true or npmScripts'
+        error 'staticSiteDeploy: set one of directory, trackedPublic: true, flutterWeb: true or npmScripts'
     }
     if (config.directory != null && !(config.directory ==~ /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/)) {
         error "staticSiteDeploy: invalid directory '${config.directory}'"

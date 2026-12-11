@@ -1,0 +1,81 @@
+@Library('jenkins-shared-lib') _
+
+pipeline {
+    agent { label 'ssh-agent-with-docker' }
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        skipDefaultCheckout()
+        timeout(time: 20, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '30', artifactNumToKeepStr: '10'))
+    }
+
+    triggers {
+        githubPush()
+    }
+
+    parameters {
+        string(name: 'GIT_REF', defaultValue: 'main', trim: true,
+               description: 'main or a full commit SHA already on main')
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                deleteDir()
+                dir('pipeline-source') {
+                    checkout(scm: scm, poll: false, changelog: false)
+                }
+                script {
+                    env.PORTAL_COMMIT = checkoutReleaseCommit(repo: 'calvinlee-portal', branch: 'main',
+                                                               gitRef: params.GIT_REF ?: 'main')
+                }
+                sh '''#!/bin/bash
+set -euo pipefail
+mkdir reports
+printf '%s\\n' "$PORTAL_COMMIT" > reports/source-commit.txt
+git -C pipeline-source rev-parse HEAD > reports/pipeline-commit.txt
+'''
+            }
+        }
+
+        stage('Prepare test tools') {
+            steps {
+                script {
+                    withEnv(["PLAYWRIGHT_IMAGE=${buildImages.playwright()}"]) {
+                        env.PORTAL_TEST_IMAGE = sh(returnStdout: true, script: '''#!/bin/bash
+set -euo pipefail
+docker build --quiet --build-arg "PLAYWRIGHT_IMAGE=$PLAYWRIGHT_IMAGE" \\
+  pipeline-source/Jenkinsfile/web/calvinlee-portal/ci
+''').trim()
+                    }
+                }
+            }
+        }
+
+        stage('Test offline') {
+            steps {
+                sh '''#!/bin/bash
+set -euo pipefail
+printf '%s\\n' "$PORTAL_TEST_IMAGE" > reports/test-image.txt
+docker run --rm --init --network none --shm-size=1g --user "$(id -u):$(id -g)" \\
+  --env HOME=/tmp --env PYTHONDONTWRITEBYTECODE=1 \\
+  --mount "type=bind,src=$WORKSPACE/source,dst=/app,readonly" \\
+  --mount "type=bind,src=$WORKSPACE/pipeline-source/Jenkinsfile/web/calvinlee-portal/ci/checks.sh,dst=/checks.sh,readonly" \\
+  --mount "type=bind,src=$WORKSPACE/reports,dst=/reports" \\
+  --workdir /app "$PORTAL_TEST_IMAGE" bash /checks.sh "$PORTAL_COMMIT" 2>&1 | tee reports/checks.log
+'''
+            }
+        }
+    }
+
+    post {
+        always {
+            archiveArtifacts artifacts: 'reports/*.txt,reports/*.log', allowEmptyArchive: true
+        }
+        cleanup {
+            cleanWs(deleteDirs: true, notFailBuild: true)
+        }
+    }
+}
