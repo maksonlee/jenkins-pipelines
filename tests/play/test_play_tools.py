@@ -418,7 +418,9 @@ class FlutterStepContractTest(unittest.TestCase):
         written = ''.join(re.findall(r"\['play_api\.py'[^]]*\]\.each \{ name ->", upload))
         self.assertIn('libraryResource("play/${name}")', upload)
         native = self.STEPS["androidRelease"]
-        prepared = native[native.index("['play_api.py'"):native.index("].each { name ->")]
+        start = native.index("stage('Verify Play listing metadata')")
+        end = native.index("stage('Verify Play Data safety declaration')", start)
+        prepared = native[start:end]
         self.assertIn('libraryResource("play/${name}")', native)
         for folder, directory, always in (("flutter", FLUTTER, set()),
                                           ("play", TOOLS, set(re.findall(r"'([a-z_]+\.py)'", written + prepared)))):

@@ -191,7 +191,7 @@ verified Internal draft mode.
 | `android/ijing-learning/{ci,release}` | `main`; unit tests, debug lint and both debug APKs; signed AAB with upload certificate verification; approval for an Internal draft |
 | `android/taiwandrive/{ci,release}` | engine and pack JVM tests; CI also runs the pipeline, server and script Python suites; alpha/internal; no bundled offline pack; signer checked against Vault |
 | `android/taiwan-weather/{ci,release}` | standard debug outputs with in-process Kotlin; release adds release lint, checks the signer against Vault, rejects demo resources, and stages the first Internal draft with its listing |
-| `android/chinese-almanac/{ci,release}` | Standard debug reports and APKs with in-process Kotlin. Release adds release lint, checks the signer against Vault, and defaults to Internal draft with completed available. |
+| `android/chinese-almanac/{ci,release}` | Standard debug reports and APKs with in-process Kotlin. Release adds release lint, checks the signer against Vault, and defaults to Internal draft with completed available. Its Default store listing can be saved separately. |
 | `android/gst-stream-wall/ci` | own Jenkinsfile: unit tests, debug lint and the shell debug APK in the gst image; one Gradle worker |
 | `android/termstay/ci` | own Jenkinsfile and image (Ubuntu 26.04 with the packages its DEVELOPMENT.md lists): the repository's setup script and `tool/build-android.ps1 -Abi x86_64`, with its own toolchains cached on the agent |
 | `android/veil-android/ci` | own Jenkinsfile and image (Android image plus Rust 1.98.0 with four Android targets and Clippy): the native crate's `cargo test` and `cargo clippy` with warnings denied, as the repository documents them, then the documented full gate with one worker, strict dependency verification and in-process Kotlin |
@@ -238,3 +238,17 @@ review together. The job commits edits with a listing change and asks Play to re
 existing review is underway. A fresh edit verifies the committed listings, release data and artifacts.
 Submitting for an Internal `draft` requires a single Internal release and one AAB.
 The formal privacy policy declaration is managed in Play Console App content.
+
+### Save the Chinese Almanac Default store listing
+
+For `android/chinese-almanac/release`, choose `PLAY_TRACK=default-listing`, an explicit full `GIT_REF`
+on `main`, and the status of the existing Internal release in `PLAY_RELEASE_STATUS`. The job prepares
+and archives a plan for the `en-US`, `zh-TW`, and `zh-CN` variants under `app/src/main/play/listings`.
+With `PUBLISH_TO_PLAY=true`, approve the package, source revision, and listing plan SHA-256, and
+provide the version code and AAB SHA-256 of the verified existing Internal release.
+
+The operation looks up the app's actual default locale and checks the approved release against
+Play. It builds and signs no app artifacts. It uses a listing-only edit, validates the changes,
+and requests a save without sending changes for review. If Play refuses that operation or has
+changes already in review, the job stops without falling back to a review submission. A fresh
+edit checks the saved listing and the existing release after an accepted save.

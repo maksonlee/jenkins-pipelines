@@ -30,7 +30,8 @@ def call(Map cfg) {
             string(name: 'GIT_REF', defaultValue: config.branch, trim: true,
                 description: "${config.branch} or a full commit SHA already contained in origin/${config.branch}")
             booleanParam(name: 'PUBLISH_TO_PLAY', defaultValue: false,
-                description: config.updateDraftListing ? 'Apply the selected Play operation after manual approval' :
+                description: config.updateDraftListing || config.saveDefaultListing ?
+                    'Apply the selected Play operation after manual approval' :
                     'Upload the verified AAB to Google Play after a manual approval')
             choice(name: 'PLAY_TRACK', choices: config.tracks + config.metadataOperations,
                 description: config.metadataOperations ? 'Google Play track or project metadata operation' :
@@ -48,6 +49,9 @@ def call(Map cfg) {
                                 def gitRef = params.GIT_REF?.trim()
                                 if (!gitRef || (gitRef != config.branch && !(gitRef ==~ /^[0-9a-fA-F]{40}$/))) {
                                     error "GIT_REF must be ${config.branch} or a full 40-character commit SHA"
+                                }
+                                if (params.PLAY_TRACK == 'default-listing' && !(gitRef ==~ /^[0-9a-fA-F]{40}$/)) {
+                                    error 'GIT_REF must be a full commit SHA for a default store listing save'
                                 }
                                 if (!(params.PLAY_TRACK in config.tracks + config.metadataOperations) ||
                                     !(params.PLAY_RELEASE_STATUS in config.releaseStatuses)) {
@@ -130,16 +134,22 @@ def call(Map cfg) {
                     }
 
                     stage('Verify Play listing metadata') {
-                        when { expression { params.PLAY_TRACK == 'listing' } }
+                        when { expression { params.PLAY_TRACK in ['listing', 'default-listing'] } }
                         steps {
                             script {
-                                ['play_api.py', 'play_upload.py', 'play_draft_listing.py'].each { name ->
+                                def listingTool = params.PLAY_TRACK == 'default-listing' ?
+                                    'play_default_listing.py' : 'play_draft_listing.py'
+                                def playTools = ['play_api.py', 'play_upload.py', 'play_draft_listing.py', listingTool].unique()
+                                playTools.each { name ->
                                     writeFile file: ".ci/play/${name}", text: libraryResource("play/${name}")
                                 }
-                                env.PLAY_LISTING_PLAN_SHA256 = withEnv(["PLAY_METADATA_ROOT=${config.module}/src/main/play"]) {
+                                env.PLAY_LISTING_PLAN_SHA256 = withEnv([
+                                    "PLAY_METADATA_ROOT=${config.module}/src/main/play",
+                                    "PLAY_LISTING_TOOL=.ci/play/${listingTool}"
+                                ]) {
                                     sh(returnStdout: true, script: '''#!/bin/bash
 set -euo pipefail
-python3 .ci/play/play_draft_listing.py plan "$PLAY_METADATA_ROOT" > .ci/play/listing-plan.json
+python3 "$PLAY_LISTING_TOOL" plan "$PLAY_METADATA_ROOT" > .ci/play/listing-plan.json
 sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
 ''').trim()
                                 }
@@ -241,10 +251,28 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
             }
 
             stage('Approve Play listing update') {
-                when { expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'listing' } }
+                when { expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK in ['listing', 'default-listing'] } }
                 options { timeout(time: config.approvalTimeoutMinutes, unit: 'MINUTES') }
                 steps {
                     script {
+                        if (params.PLAY_TRACK == 'default-listing') {
+                            def target = input(id: 'SaveDefaultListing',
+                                message: "Save the Default store listing for ${config.packageName} in en-US, zh-TW and zh-CN " +
+                                    "from ${env.RELEASE_COMMIT}, listing plan SHA-256 ${env.PLAY_LISTING_PLAN_SHA256}, " +
+                                    "without sending changes for review? The existing Internal release must be ${params.PLAY_RELEASE_STATUS}.",
+                                parameters: [
+                                    string(name: 'VERSION_CODE', description: 'VersionCode of the verified existing Internal release'),
+                                    string(name: 'AAB_SHA256', description: 'SHA-256 of the verified existing Internal bundle')
+                                ])
+                            if (!(target.VERSION_CODE ==~ /^[1-9][0-9]*$/) || !(target.AAB_SHA256 ==~ /^[0-9a-f]{64}$/)) {
+                                error 'Expected the existing Internal versionCode and AAB SHA-256'
+                            }
+                            env.PLAY_LISTING_VERSION_CODE = target.VERSION_CODE
+                            env.PLAY_LISTING_AAB_SHA256 = target.AAB_SHA256
+                            env.PLAY_LISTING_INTERNAL_STATUS = params.PLAY_RELEASE_STATUS
+                            env.PLAY_LISTING_OPERATION = 'save-default'
+                            return
+                        }
                         def operation = env.PLAY_LISTING_OPERATION == 'submit' ?
                             'Submit support contact, descriptions and graphics and any queued Play Console changes for review' :
                             'Validate support contact, descriptions and graphics in a temporary edit without committing or sending for review'
@@ -258,7 +286,7 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
 
             stage('Update Play listing') {
                 agent { label 'ssh-agent-with-docker' }
-                when { beforeAgent true; expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'listing' } }
+                when { beforeAgent true; expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK in ['listing', 'default-listing'] } }
                 options { timeout(time: 30, unit: 'MINUTES') }
                 steps {
                     script {
@@ -330,6 +358,7 @@ def androidReleaseConfig(Map cfg) {
         verifyInternalDraft      : cfg.verifyInternalDraft == true,
         verifyInitialListing     : cfg.verifyInitialListing == true,
         updateDraftListing       : cfg.updateDraftListing == true,
+        saveDefaultListing       : cfg.saveDefaultListing == true,
         dataSafetyPath           : (cfg.dataSafetyPath ?: '') as String,
         privacyPolicyUrl         : (cfg.privacyPolicyUrl ?: '') as String,
         forbiddenPaths           : (cfg.forbiddenPaths ?: []) as List,
@@ -344,7 +373,8 @@ def androidReleaseConfig(Map cfg) {
     config.publicationDir = "${module}/build/outputs/play-publication"
     config.evidence = ['*.aab', '*.aab.sha256', 'signature-verification.txt', 'release-manifest.txt', 'bundletool-validate.txt']
         .collect { "${config.releaseDir}/${it}" }.join(',')
-    config.metadataOperations = (config.updateDraftListing ? ['listing'] : []) + (config.dataSafetyPath ? ['data-safety'] : [])
+    config.metadataOperations = (config.updateDraftListing ? ['listing'] : []) +
+        (config.saveDefaultListing ? ['default-listing'] : []) + (config.dataSafetyPath ? ['data-safety'] : [])
 
     if (!(config.approvalNote ==~ /^[A-Za-z0-9 .,;:()\/-]{0,300}$/)) {
         error 'androidRelease: approvalNote may hold only letters, digits, spaces and basic punctuation'

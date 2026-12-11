@@ -7,5 +7,6 @@ androidRelease(
     kotlinInProcess: true,
     tracks: ['internal'],
     releaseStatuses: ['draft', 'completed'],
+    saveDefaultListing: true,
     verifyUploadCertificate: true
 )

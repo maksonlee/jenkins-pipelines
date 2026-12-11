@@ -1,5 +1,6 @@
 """Exercise the androidRelease library scripts with fake Java tools; no Gradle, Play, Vault or real keys."""
 
+import base64
 import hashlib
 import os
 import re
@@ -169,6 +170,51 @@ class AndroidReleaseContractTest(unittest.TestCase):
         dirty = self.run_bash(RESOLVE, {"RELEASE_BRANCH": "main"})
         self.assertNotEqual(dirty.returncode, 0)
         self.assertIn("dirty", dirty.stderr.decode())
+
+    def test_default_listing_opt_in_and_approval_are_separate_from_bundle_publication(self):
+        native_jobs = ROOT.glob("Jenkinsfile/android/*/release/Jenkinsfile")
+        enabled = [
+            job.parent.parent.name for job in native_jobs
+            if "saveDefaultListing: true" in job.read_text(encoding="utf-8")
+        ]
+        self.assertEqual(enabled, ["chinese-almanac"])
+        self.assertIn("config.saveDefaultListing ? ['default-listing'] : []", STEP)
+        self.assertIn("GIT_REF must be a full commit SHA for a default store listing save", STEP)
+        approval = STEP.index("input(id: 'SaveDefaultListing'")
+        dispatch = STEP.index("env.PLAY_LISTING_OPERATION = 'save-default'")
+        update = STEP.index("stage('Update Play listing')")
+        self.assertLess(approval, dispatch)
+        self.assertLess(dispatch, update)
+        for stage in ("Test, lint, build & sign AAB", "Verify AAB", "Publish to Google Play"):
+            declaration = STEP.index(f"stage('{stage}')")
+            condition = next(line for line in STEP[declaration:].splitlines() if "when {" in line)
+            self.assertIn("params.PLAY_TRACK in config.tracks", condition)
+
+    def test_save_only_shell_passes_the_approved_plan_and_cleans_up_on_failure(self):
+        self.exe("python3", """set -eu
+test "${PLAY_SERVICE_JSON_B64+unexpected}" != unexpected
+test -f "$3"
+test "$(cat "$3")" = fixture-service
+printf '%s\\n' "$1" "$2" "${@:4}"
+exit 7
+""")
+        wrapper = (ROOT / "resources/play/play-draft-listing.sh").read_text(encoding="utf-8")
+        result = self.run_bash(wrapper, {
+            "PLAY_SERVICE_JSON_B64": base64.b64encode(b"fixture-service").decode("ascii"),
+            "PLAY_LISTING_OPERATION": "save-default",
+            "PLAY_PACKAGE_NAME": "com.maksonlee.chinesealmanac",
+            "PLAY_DRAFT_VERSION_CODE": "1",
+            "PLAY_DRAFT_AAB_SHA256": "b" * 64,
+            "PLAY_METADATA_ROOT": "app/src/main/play",
+            "PLAY_LISTING_PLAN_SHA256": "a" * 64,
+            "PLAY_LISTING_INTERNAL_STATUS": "completed",
+        })
+        self.assertEqual(result.returncode, 7, result.stderr.decode())
+        self.assertEqual(result.stdout.decode().splitlines(), [
+            ".ci/play/play_default_listing.py", "apply", "com.maksonlee.chinesealmanac", "1", "b" * 64,
+            "app/src/main/play", "a" * 64, "completed",
+        ])
+        self.assertFalse(list(self.workspace.glob("play-service.*")))
 
     def test_release_notes_need_track_or_default_file_for_every_locale(self):
         notes = self.workspace / "notes"
