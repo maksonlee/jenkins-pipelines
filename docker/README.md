@@ -38,6 +38,9 @@ Never point a job at a mutable tag.
 - `Jenkinsfile/android/veil-android/ci/Dockerfile` (`android()` by digest plus Rust 1.98.0, four Android targets,
   Clippy and a host C toolchain) is built on every run by the veil-android CI and release jobs. Its cargo cache is
   `/home/administrator/jenkins/android-cache/rust/veil-android`.
+- `Jenkinsfile/flutter/taiwan-bus-app/backend-deploy/Dockerfile` (the same Ubuntu 26.04 digest plus its Python,
+  venv and Git) is built on every run by the taiwan-bus-app backend deploy, which installs the backend's packages
+  and runs its tests in it instead of on the agent.
 - `Jenkinsfile/android/termstay/ci/Dockerfile` (Ubuntu 26.04 by digest plus the host packages termstay documents) is
   built on every run by the termstay CI. The repository's own toolchains are cached in
   `/home/administrator/jenkins/termstay-cache/toolchains`.

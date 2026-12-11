@@ -99,7 +99,10 @@ Jobs that do not follow the layout yet:
   repository's `deploy/home-proxy/read-active-config.sh` and `verify-active-config.sh`: nginx since 2026-11-28), runs
   the backend tests in a fresh virtual environment and compares the commit with the host's `DEPLOYED_REVISION`.
   `deploy-production` then asks for approval and runs the script, which stops the backend for about a minute,
-  applies migrations and rolls back by itself. There is no stage-only mode, because the script has none.
+  applies migrations and rolls back by itself. The backend's PyPI packages are installed and its tests run only in
+  the container built from the job's Dockerfile (Ubuntu 26.04's Python, as on the host), the tests without a
+  network; for the tests `deploy.sh` runs itself, its `python` is a wrapper that runs them in that container. Only
+  the SSH, rsync and Git steps run on the agent. There is no stage-only mode, because the script has none.
   `EXISTING_TRAVEL_TIME_FAILURE_AT` (usually empty) passes the exact `lastFinishedAt` of a diagnosed TDX weekly
   travel-time failure to the script as `TAIWAN_BUS_EXISTING_TRAVEL_TIME_FAILURE_AT`. The script then requires the
   retained data to be fresh and complete and travel-time health to stay exactly that failure or recover; anything
