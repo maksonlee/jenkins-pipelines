@@ -16,7 +16,7 @@
 def call(Map cfg) {
     if (cfg.listingDraft) {
         if (!cfg.packageName || !cfg.metadataRoot || !(cfg.planSha256 ==~ /^[0-9a-f]{64}$/) ||
-            !(cfg.listingDraft.operation in ['validate', 'submit', 'save-default'])) {
+            !(cfg.listingDraft.operation in ['validate', 'submit', 'save-default', 'submit-default'])) {
             error 'playUpload: listing requires a package, metadata directory, approved plan checksum and explicit operation'
         }
         withEnv([

@@ -1,4 +1,4 @@
-"""Save the approved Default store listing without sending changes for review."""
+"""Apply an approved Default store listing with an explicit review operation."""
 
 import json
 import pathlib
@@ -16,6 +16,13 @@ LOCALES = ('en-US', 'zh-TW', 'zh-CN')
 TEXT_FILES = ('title.txt', 'short-description.txt', 'full-description.txt')
 IMAGE_TYPES = {'icon': 'icon', 'feature-graphic': 'featureGraphic', 'phone-screenshots': 'phoneScreenshots'}
 SAVE_QUERY = '?changesNotSentForReview=true&changesInReviewBehavior=ERROR_IF_IN_REVIEW'
+SUBMIT_QUERY = '?changesInReviewBehavior=ERROR_IF_IN_REVIEW'
+OPERATIONS = {
+    'save': (SAVE_QUERY, 'save-only commit'),
+    'submit': (SUBMIT_QUERY, 'review submission'),
+}
+DECLARATIONS = r'legal consent|terms of service|privacy policy|data safety|data privacy|content rating|app content'
+MISSING_DECLARATION = r'complete|accept|provide|submit|missing|required'
 
 
 def inside(root: pathlib.Path, path: pathlib.Path) -> pathlib.Path:
@@ -167,30 +174,39 @@ def safe_api_error(error: BaseException) -> str:
     detail = response.lower()
     if 'changes_already_in_review' in detail or 'changes are already in review' in detail:
         reason = 'changes_already_in_review'
+    elif ('cannot be sent for review automatically' in detail
+            or re.search(r'changesnotsentforreview.{0,40}\bto true\b', detail)):
+        reason = 'review_must_be_sent_from_console'
     elif ('sent for review automatically' in detail
             or ('changesnotsentforreview' in detail
                 and any(phrase in detail for phrase in ('must not', 'cannot', 'can only be set')))):
         reason = 'save_without_review_not_allowed'
+    elif re.search(rf'\b(?:{MISSING_DECLARATION})\b.{{0,100}}\b(?:{DECLARATIONS})\b'
+                   rf'|\b(?:{DECLARATIONS})\b.{{0,100}}\b(?:{MISSING_DECLARATION})\b', detail):
+        reason = 'legal_declaration_required'
     else:
         reason = 'unknown'
     return f'{status}, reason={reason}.'
 
 
-def save_edit(token: str, edit_url: str) -> None:
+def commit_edit(token: str, edit_url: str, query: str, action: str) -> None:
     try:
-        play_api.request_json('POST', edit_url + ':commit' + SAVE_QUERY, token=token)
+        play_api.request_json('POST', edit_url + ':commit' + query, token=token)
     except (OSError, ValueError, SystemExit) as error:
-        raise SystemExit(f'Play Default listing save-only commit unconfirmed: {safe_api_error(error)}') from None
+        raise SystemExit(f'Play Default listing {action} unconfirmed: {safe_api_error(error)}') from None
 
 
 def run(service_path: str, package: str, version: str, sha256: str, root: pathlib.Path,
-        approved_digest: str, status: str) -> None:
+        approved_digest: str, status: str, operation: str = 'save') -> None:
     if (not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+', package)
             or not re.fullmatch(r'[1-9][0-9]*', version)
             or not re.fullmatch(r'[a-f0-9]{64}', sha256)
             or not re.fullmatch(r'[a-f0-9]{64}', approved_digest)
             or status not in {'completed', 'draft'}):
         raise SystemExit('Invalid approved package, Internal release status, version or SHA-256')
+    if operation not in OPERATIONS:
+        raise SystemExit('The approved Default listing operation must be save or submit')
+    query, action = OPERATIONS[operation]
     root = root.resolve()
     prepared = plan_bytes(root)
     if digest(prepared) != approved_digest:
@@ -222,12 +238,15 @@ def run(service_path: str, package: str, version: str, sha256: str, root: pathli
         print(f'Play Default listing verified edit: {len(LOCALES)} locales, {uploaded} images uploaded, '
               f'Internal {status} versionCode {version}.')
         if expected == before and not uploaded:
-            print('Play Default listing already matches the approved plan.')
+            if operation == 'submit':
+                print('Play Default listing review submission skipped: no approved listing changes.')
+            else:
+                print('Play Default listing already matches the approved plan.')
             return
         play_api.request_json('POST', edit_url + ':validate', token=token)
-        save_edit(token, edit_url)
+        commit_edit(token, edit_url, query, action)
         committed = True
-        print('Play Default listing save-only commit accepted.')
+        print(f'Play Default listing {action} accepted.')
     finally:
         if not committed:
             discard_edit(token, edit_url)
@@ -236,7 +255,7 @@ def run(service_path: str, package: str, version: str, sha256: str, root: pathli
     try:
         verify_listing(token, read_url, expected, approved_images, 'readback')
         if verify_release(token, read_url, version, sha256, status, False) != baseline:
-            raise SystemExit('Play tracks, release notes or artifacts changed during the listing save')
+            raise SystemExit('Play tracks, release notes or artifacts changed during the listing operation')
     finally:
         discard_edit(token, read_url)
     print(f'Play Default listing readback verified: {", ".join(LOCALES)}, '
@@ -247,11 +266,13 @@ def main(argv: list[str]) -> None:
     if len(argv) == 2 and argv[0] == 'plan':
         sys.stdout.buffer.write(plan_bytes(pathlib.Path(argv[1])))
         return
-    if len(argv) != 8 or argv[0] != 'apply':
-        raise SystemExit('Use plan METADATA_ROOT or apply SERVICE_JSON PACKAGE VERSION SHA256 METADATA_ROOT PLAN_SHA256 STATUS')
-    _, service_path, package, version, sha256, metadata_root, approved_digest, status = argv
+    if len(argv) not in {8, 9} or argv[0] != 'apply':
+        raise SystemExit('Use plan METADATA_ROOT or apply SERVICE_JSON PACKAGE VERSION SHA256 '
+                         'METADATA_ROOT PLAN_SHA256 STATUS [save|submit]')
+    _, service_path, package, version, sha256, metadata_root, approved_digest, status, *operations = argv
+    operation = operations[0] if operations else 'save'
     try:
-        run(service_path, package, version, sha256, pathlib.Path(metadata_root), approved_digest, status)
+        run(service_path, package, version, sha256, pathlib.Path(metadata_root), approved_digest, status, operation)
     except SystemExit as error:
         if str(error).startswith('Google Play API '):
             raise SystemExit(f'Play Default listing operation stopped: {safe_api_error(error)}') from None

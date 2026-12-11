@@ -256,21 +256,26 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                 steps {
                     script {
                         if (params.PLAY_TRACK == 'default-listing') {
-                            def target = input(id: 'SaveDefaultListing',
-                                message: "Save the Default store listing for ${config.packageName} in en-US, zh-TW and zh-CN " +
+                            def target = input(id: 'ApproveDefaultListing',
+                                message: "Approve the Default store listing for ${config.packageName} in en-US, zh-TW and zh-CN " +
                                     "from ${env.RELEASE_COMMIT}, listing plan SHA-256 ${env.PLAY_LISTING_PLAN_SHA256}, " +
-                                    "without sending changes for review? The existing Internal release must be ${params.PLAY_RELEASE_STATUS}.",
+                                    "against the existing Internal release with status ${params.PLAY_RELEASE_STATUS}. " +
+                                    'Select save to keep changes out of review. Select submit to send these listing changes ' +
+                                    "and any queued Play Console changes for this app for review.",
                                 parameters: [
+                                    choice(name: 'LISTING_OPERATION', choices: ['save', 'submit'],
+                                        description: 'Submit sends this listing and any additional queued changes for this app for review'),
                                     string(name: 'VERSION_CODE', description: 'VersionCode of the verified existing Internal release'),
                                     string(name: 'AAB_SHA256', description: 'SHA-256 of the verified existing Internal bundle')
                                 ])
-                            if (!(target.VERSION_CODE ==~ /^[1-9][0-9]*$/) || !(target.AAB_SHA256 ==~ /^[0-9a-f]{64}$/)) {
-                                error 'Expected the existing Internal versionCode and AAB SHA-256'
+                            if (!(target.LISTING_OPERATION in ['save', 'submit']) ||
+                                !(target.VERSION_CODE ==~ /^[1-9][0-9]*$/) || !(target.AAB_SHA256 ==~ /^[0-9a-f]{64}$/)) {
+                                error 'Expected an explicit listing operation, existing Internal versionCode and AAB SHA-256'
                             }
                             env.PLAY_LISTING_VERSION_CODE = target.VERSION_CODE
                             env.PLAY_LISTING_AAB_SHA256 = target.AAB_SHA256
                             env.PLAY_LISTING_INTERNAL_STATUS = params.PLAY_RELEASE_STATUS
-                            env.PLAY_LISTING_OPERATION = 'save-default'
+                            env.PLAY_LISTING_OPERATION = "${target.LISTING_OPERATION}-default"
                             return
                         }
                         def operation = env.PLAY_LISTING_OPERATION == 'submit' ?

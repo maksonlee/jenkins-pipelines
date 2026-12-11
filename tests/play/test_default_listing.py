@@ -1,4 +1,4 @@
-"""Exercise the save-only Default store listing with a fake Google Play edit."""
+"""Exercise Default store listing operations with a fake Google Play edit."""
 
 import base64
 import contextlib
@@ -72,7 +72,10 @@ class Play:
             return {}
         if (method, path) == ('POST', '/edits/test-edit:validate'):
             return {}
-        if (method, path) == ('POST', '/edits/test-edit:commit' + listing.SAVE_QUERY):
+        if method == 'POST' and path in {
+            '/edits/test-edit:commit' + listing.SAVE_QUERY,
+            '/edits/test-edit:commit' + listing.SUBMIT_QUERY,
+        }:
             if self.commit_error:
                 raise SystemExit(f'Google Play API POST {url} failed: HTTP 400\n{self.commit_error}')
             self.committed, self.edit = self.edit, None
@@ -141,13 +144,17 @@ class DefaultListingTest(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def run_listing(self, *, cli=False):
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    def run_listing(self, *, cli=False, operation=None):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
             if cli:
+                mode = [operation] if operation is not None else []
                 listing.main(['apply', 'ignored', PACKAGE, '1', BUNDLE, str(self.root),
-                              self.plan_digest, 'completed'])
+                              self.plan_digest, 'completed', *mode])
             else:
-                listing.run('ignored', PACKAGE, '1', BUNDLE, self.root, self.plan_digest, 'completed')
+                listing.run('ignored', PACKAGE, '1', BUNDLE, self.root, self.plan_digest, 'completed',
+                            operation=operation or 'save')
+        return output.getvalue()
 
     def test_plan_requires_all_locales_and_all_asset_groups(self):
         self.assertEqual(list(self.approved['listings']), list(listing.LOCALES))
@@ -187,6 +194,54 @@ class DefaultListingTest(unittest.TestCase):
         self.assertFalse(any(method in {'PATCH', 'PUT'} or '?uploadType=media' in path
                              or ':validate' in path or ':commit' in path for method, path, _, _ in self.play.calls))
         self.assertIsNone(self.play.edit)
+
+    def test_explicit_submit_uses_guarded_review_commit_and_verifies_readback(self):
+        original = copy.deepcopy(self.play.committed)
+        output = self.run_listing(cli=True, operation='submit')
+        commit_path = '/edits/test-edit:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW'
+        self.assertEqual(self.play.commits(), [('POST', commit_path)])
+        self.assertIn('Play Default listing review submission accepted.', output)
+        self.assertIn('Play Default listing readback verified:', output)
+        self.assertNotIn('save-only commit accepted', output)
+        self.assertEqual(sum(path == '/edits' for _, path, _, _ in self.play.calls), 2)
+        for path in ('/details', '/tracks', '/tracks/internal', '/bundles', '/apks'):
+            self.assertEqual(self.play.committed[path], original[path])
+        self.assertIsNone(self.play.edit)
+
+    def test_submit_matching_saved_metadata_does_not_send_other_queued_changes(self):
+        self.run_listing()
+        self.play.calls.clear()
+        output = self.run_listing(cli=True, operation='submit')
+        self.assertIn('Play Default listing review submission skipped: no approved listing changes.', output)
+        self.assertNotIn('review submission accepted', output)
+        self.assertEqual(self.play.commits(), [])
+        self.assertFalse(any(':validate' in path for _, path, _, _ in self.play.calls))
+        self.assertIsNone(self.play.edit)
+
+    def test_refused_review_does_not_retry_or_switch_to_save(self):
+        for response, reason in (
+            ({'error': {'details': [{'reason': 'CHANGES_ALREADY_IN_REVIEW'}]}}, 'changes_already_in_review'),
+            ({'error': {'message': 'Changes cannot be sent for review automatically. Please set '
+                                   'changesNotSentForReview to true.'}}, 'review_must_be_sent_from_console'),
+            ({'error': {'message': 'The privacy policy and Data safety form are required.'}},
+             'legal_declaration_required'),
+        ):
+            with self.subTest(reason=reason):
+                original = copy.deepcopy(self.play.committed)
+                self.play.calls.clear()
+                self.play.commit_error = json.dumps(response)
+                with self.assertRaisesRegex(SystemExit,
+                                            f'review submission unconfirmed: HTTP 400, reason={reason}'):
+                    self.run_listing(cli=True, operation='submit')
+                self.assertEqual(self.play.commits(), [('POST', '/edits/test-edit:commit' + listing.SUBMIT_QUERY)])
+                self.assertEqual(self.play.calls[-1][:2], ('DELETE', '/edits/test-edit'))
+                self.assertEqual(self.play.committed, original)
+                self.assertIsNone(self.play.edit)
+
+    def test_unknown_review_operation_fails_before_the_api(self):
+        with self.assertRaisesRegex(SystemExit, 'operation must be save or submit'):
+            self.run_listing(cli=True, operation='publish')
+        self.assertEqual(self.play.calls, [])
 
     def test_rejected_save_discards_edit_without_retrying_or_echoing_response(self):
         for response, reason in (
@@ -257,6 +312,17 @@ class DefaultListingTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'readback details'):
             self.run_listing()
         self.assertEqual(len(self.play.commits()), 1)
+        self.assertIsNone(self.play.edit)
+
+    def test_accepted_submission_reports_readback_failure_without_retry(self):
+        self.play.change_contact_after_save = True
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            with self.assertRaisesRegex(SystemExit, 'readback details'):
+                listing.run('ignored', PACKAGE, '1', BUNDLE, self.root, self.plan_digest, 'completed', 'submit')
+        self.assertIn('Play Default listing review submission accepted.', output.getvalue())
+        self.assertNotIn('Play Default listing readback verified:', output.getvalue())
+        self.assertEqual(self.play.commits(), [('POST', '/edits/test-edit:commit' + listing.SUBMIT_QUERY)])
         self.assertIsNone(self.play.edit)
 
     def test_masks_api_error_during_preflight_in_cli(self):
