@@ -1,0 +1,10 @@
+@Library('jenkins-shared-lib') _
+
+androidRelease(
+    repo: 'ijing-learning',
+    branch: 'main',
+    packageName: 'com.maksonlee.ijinglearning',
+    tracks: ['internal'],
+    releaseStatuses: ['draft'],
+    verifyUploadCertificate: true
+)

@@ -13,6 +13,7 @@ def projects = [
     [folder: 'android/bluetoothfinder', roles: ['ci', 'release'], repo: 'bluetoothfinder', type: 'android'],
     [folder: 'android/float-level', roles: ['ci', 'release'], repo: 'float-level', type: 'android'],
     [folder: 'android/headshot-maker-android', roles: ['ci', 'release'], repo: 'headshot-maker-android', type: 'android'],
+    [folder: 'android/ijing-learning', roles: ['ci', 'release'], repo: 'ijing-learning', type: 'android'],
     [folder: 'android/taiwandrive', roles: ['ci', 'release'], repo: 'taiwandrive', type: 'android'],
     [folder: 'android/taiwan-weather', roles: ['ci', 'release'], repo: 'taiwan-weather', type: 'android'],
     [folder: 'android/chinese-almanac', roles: ['ci', 'release'], repo: 'chinese-almanac', type: 'android'],

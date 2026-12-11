@@ -188,6 +188,7 @@ verified Internal draft mode.
 | `android/bluetoothfinder/{ci,release}` | branch `2.x`; same as beepbeep |
 | `android/float-level/{ci,release}` | package `com.maksonlee.floatinglevel`; same as beepbeep |
 | `android/headshot-maker-android/{ci,release}` | package `com.maksonlee.headshotmaker`; same as beepbeep |
+| `android/ijing-learning/{ci,release}` | `main`; unit tests, debug lint and both debug APKs; signed AAB with upload certificate verification; approval for an Internal draft |
 | `android/taiwandrive/{ci,release}` | engine and pack JVM tests; CI also runs the pipeline, server and script Python suites; alpha/internal; no bundled offline pack; signer checked against Vault |
 | `android/taiwan-weather/{ci,release}` | standard debug outputs with in-process Kotlin; release adds release lint, checks the signer against Vault, rejects demo resources, and stages the first Internal draft with its listing |
 | `android/chinese-almanac/{ci,release}` | Standard debug reports and APKs with in-process Kotlin. Release adds release lint, checks the signer against Vault, and defaults to Internal draft with completed available. |
@@ -202,6 +203,18 @@ verified Internal draft mode.
 | `android/termstay/release` | own Jenkinsfile: runs the repository's `tool/build-android.ps1 -Release -OutputDirectory dist` in the CI image, verifies the bundle on the agent and, with `PUBLISH_TO_PLAY`, after the approval runs `-Publish -Bundle` on the same file. The script reads Vault itself, so the container gets the agent's Vault token, the `vault` binary and `termstay-cache/release.env` (the Vault address and two KV paths), a private file on the agent |
 | `android/gst-stream-wall/release` | own Jenkinsfile (Rust/GStreamer image, upload, promotion and listing modes) |
 | `android/cloud-cost-widgets/release` | own Jenkinsfile and Play tools (one form factor per internal release; alpha-status, internal-preflight, internal-submit and production-submit modes) |
+
+### I Ching for Beginners
+
+Both jobs need SDK Platform 37.1 and Build Tools 36.0.0 in the worker's Android
+SDK cache. CI archives the instrumentation APK with the debug APK and their
+checksums for device testing.
+
+The manual release job targets `com.maksonlee.ijinglearning`. With the default
+`PUBLISH_TO_PLAY=false`, it verifies the selected commit and archives the signed
+AAB and verification evidence. Publishing also requires the Play app and its
+upload key registration. Approval is specific to an Internal draft of the
+verified bundle and its release notes.
 
 ### Prepare listings for an existing Internal release
 

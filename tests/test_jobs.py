@@ -55,6 +55,31 @@ class JobDefinitionTest(unittest.TestCase):
         self.assertIn(("web/calvinlee-portal", ["ci"], "calvinlee-portal", "web"), entries())
         self.assertIn("web/calvinlee-portal/deploy", STANDALONE.findall(DSL))
 
+    def test_ijing_learning_uses_debug_ci_and_an_internal_draft_release(self):
+        folder = "android/ijing-learning"
+        self.assertIn((folder, ["ci", "release"], "ijing-learning", "android"), entries())
+        project = ROOT / "Jenkinsfile" / folder
+        ci = (project / "ci" / "Jenkinsfile").read_text(encoding="utf-8")
+        release = (project / "release" / "Jenkinsfile").read_text(encoding="utf-8")
+        self.assertIn("branch: 'main'", ci)
+        self.assertIn("branch: 'main'", release)
+        self.assertIn("androidCi(", ci)
+        tasks = re.search(r"gradleTasks:\s*\[([^\]]+)\]", ci)
+        self.assertIsNotNone(tasks)
+        self.assertEqual(re.findall(r"'([^']+)'", tasks.group(1)), [
+            ":app:testDebugUnitTest", ":app:lintDebug", ":app:assembleDebug", ":app:assembleDebugAndroidTest",
+        ])
+        for evidence in (
+            "debugApkModules: ['app']", "androidTestModules: ['app']",
+            "lintModules: ['app']", "unitTestTasks: ['app': 'testDebugUnitTest']",
+        ):
+            self.assertIn(evidence, ci)
+        self.assertIn("androidRelease(", release)
+        self.assertIn("packageName: 'com.maksonlee.ijinglearning'", release)
+        self.assertIn("tracks: ['internal']", release)
+        self.assertIn("releaseStatuses: ['draft']", release)
+        self.assertIn("verifyUploadCertificate: true", release)
+
     def test_a_jenkinsfile_that_uses_the_library_loads_it(self):
         # groovyc cannot see this: an unloaded step only fails in Jenkins, as "No such property".
         steps = {path.stem for path in (ROOT / "vars").glob("*.groovy")}
