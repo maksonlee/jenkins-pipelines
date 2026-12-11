@@ -165,13 +165,15 @@ no network, and jenkins-pipelines is checked out beside the repository (not poll
 The job reads no secret and connects to no host.
 
 `infra/homelab-ansible/check` runs every Monday morning: `--check` of `nginx.yml`, `certbot.yml`, `php.yml`,
-`sudo.yml`, `ssh.yml` and `time.yml` for every host, on the agent, which is that repository's control node, with its
-admin account and SSH key; these playbooks need no vault password. There is no `--diff`, so the content of a hand-made
-change stays out of Jenkins: `summarize.py` lists each host that differs with the files its role named, and the
-archived logs hold the rest. Nothing to change is a success, a difference makes the build unstable, and a run that
-fails or cannot reach a host fails it, as `time.yml` does when a host's clock is not kept in step as homelab-ansible
-expects (not synchronized, or its time program's settings changed by hand). A check that runs while someone applies a
-playbook by hand may report that change as a difference.
+`sudo.yml`, `ssh.yml`, `time.yml` and `updates.yml` for every host, on the agent, which is that repository's control
+node, with its admin account and SSH key; these playbooks need no vault password. There is no `--diff`, so the content
+of a hand-made change stays out of Jenkins: `summarize.py` lists each host that differs with the files its role named,
+and the archived logs hold the rest. Nothing to change is a success, a difference makes the build unstable, and a run
+that fails or cannot reach a host fails it, as `time.yml` does when a host's clock is not kept in step as
+homelab-ansible expects (not synchronized, or its time program's settings changed by hand) and `updates.yml` when a
+host does not update itself as it expects (unattended-upgrades or needrestart changed by hand, or a file of its own
+added to their settings). A check that runs while someone applies a playbook by hand may report that change as a
+difference.
 
 ## Helpers for jobs with their own Jenkinsfile
 
