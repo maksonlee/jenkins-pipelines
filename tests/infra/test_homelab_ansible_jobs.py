@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 JOBS = ROOT / "Jenkinsfile/infra/homelab-ansible"
 CI = (JOBS / "ci/Jenkinsfile").read_text(encoding="utf-8")
 CHECK = (JOBS / "check/Jenkinsfile").read_text(encoding="utf-8")
-PLAYBOOKS = ("nginx", "certbot", "php", "sudo")
+PLAYBOOKS = ("nginx", "certbot", "php", "sudo", "ssh")
 
 
 def shell_steps(text):
@@ -114,7 +114,7 @@ class CheckJobTest(Fakes):
             self.assertNotIn(forbidden, body)
         self.assertEqual(re.findall(r"credentialsId: '([^']+)'", body), ["vault-github-ssh"])
         self.assertIn("checkout(scm: scm, poll: false, changelog: false)", body)
-        self.assertIn("'logs nginx certbot php sudo'", body)
+        self.assertIn("'logs nginx certbot php sudo ssh'", body)
         self.assertIn("unstable(", body)
         self.assertIn("archiveArtifacts(artifacts: 'logs/*'", body)
 

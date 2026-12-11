@@ -164,12 +164,12 @@ skip any test, since a skip means the image lacks a tool; then every playbook ge
 no network, and jenkins-pipelines is checked out beside the repository (not polled) for the sudo role's pin test.
 The job reads no secret and connects to no host.
 
-`infra/homelab-ansible/check` runs every Monday morning: `--check` of `nginx.yml`, `certbot.yml`, `php.yml` and
-`sudo.yml` for every host, on the agent, which is that repository's control node, with its admin account and SSH key;
-these playbooks need no vault password. There is no `--diff`, so the content of a hand-made change stays out of
-Jenkins: `summarize.py` lists each host that differs with the files its role named, and the archived logs hold the
-rest. Nothing to change is a success, a difference makes the build unstable, and a run that fails or cannot reach a
-host fails it. A check that runs while someone applies a playbook by hand may report that change as a difference.
+`infra/homelab-ansible/check` runs every Monday morning: `--check` of `nginx.yml`, `certbot.yml`, `php.yml`,
+`sudo.yml` and `ssh.yml` for every host, on the agent, which is that repository's control node, with its admin account
+and SSH key; these playbooks need no vault password. There is no `--diff`, so the content of a hand-made change stays
+out of Jenkins: `summarize.py` lists each host that differs with the files its role named, and the archived logs hold
+the rest. Nothing to change is a success, a difference makes the build unstable, and a run that fails or cannot reach
+a host fails it. A check that runs while someone applies a playbook by hand may report that change as a difference.
 
 ## Helpers for jobs with their own Jenkinsfile
 
