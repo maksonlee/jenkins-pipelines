@@ -1,8 +1,8 @@
 // Weekly check of every host against maksonlee/homelab-ansible main: nginx.yml, certbot.yml, php.yml, sudo.yml,
-// ssh.yml, time.yml, updates.yml and zabbix_agent.yml in check mode, which changes nothing, to find changes made by
-// hand. Ansible runs on the agent, which is the repository's control node, as its admin account with the control
-// node's SSH key, as a run by hand there would; these playbooks need no vault password. jenkins-pipelines is checked
-// out beside the repository, where the sudo role finds the commits it pins.
+// ssh.yml, time.yml, updates.yml, zabbix_agent.yml and services.yml in check mode, which changes nothing, to find
+// changes made by hand. Ansible runs on the agent, which is the repository's control node, as its admin account with
+// the control node's SSH key, as a run by hand there would; these playbooks need no vault password. jenkins-pipelines
+// is checked out beside the repository, where the sudo role finds the commits it pins.
 //
 // No --diff: what a hand-made change wrote stays out of Jenkins. Each role names the files that differ in its
 // "N to change" line, and summarize.py lists those per host; run --check --diff on the control node to see the
@@ -48,7 +48,7 @@ set -euo pipefail
 mkdir logs
 cd homelab-ansible
 ansible-playbook --version | head -n 1
-for playbook in nginx certbot php sudo ssh time updates zabbix_agent; do
+for playbook in nginx certbot php sudo ssh time updates zabbix_agent services; do
   echo "== $playbook.yml --check"
   status=0
   ANSIBLE_NOCOLOR=1 ansible-playbook "playbooks/$playbook.yml" --check < /dev/null > "../logs/$playbook.log" 2>&1 ||
@@ -59,7 +59,7 @@ done
                 script {
                     def status = sh(returnStatus: true, script:
                             'python3 -I jenkins-pipelines/Jenkinsfile/infra/homelab-ansible/check/summarize.py ' +
-                            'logs nginx certbot php sudo ssh time updates zabbix_agent')
+                            'logs nginx certbot php sudo ssh time updates zabbix_agent services')
                     if (status == 1) {
                         unstable('A host differs from homelab-ansible: see the summary above')
                     } else if (status != 0) {
