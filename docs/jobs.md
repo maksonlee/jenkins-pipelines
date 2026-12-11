@@ -13,6 +13,8 @@ project.
 | `flutter/<repo>/release` | manual | `flutterRelease`: quality gates, signed AAB, approval, Google Play upload. |
 | `web/<repo>/ci` | GitHub push | The project's own Jenkinsfile: its tests in a container without network access. |
 | `web/<repo>/deploy` | manual | `staticSiteDeploy` for a static site, or the project's own Jenkinsfile: verify-only, stage-only, activate-production. |
+| `infra/<repo>/ci` | polls the repository | Offline checks of a host-configuration repository in a container without network access. |
+| `infra/<repo>/check` | weekly | That repository's playbooks in check mode against every host; nothing is changed. |
 | `admin/seed-jobs` | manual | Creates the folders and jobs listed in `jobs/jenkins_jobs.groovy`. |
 | `admin/pipelines-ci` | polls this repository | Runs `tools/run_checks.sh`: every offline test and a Groovy syntax check. |
 
@@ -153,6 +155,22 @@ same identifiers and the destination. The weather collector reads its CWA
 credential from the protected origin configuration. See the [Taiwan Weather origin
 runbook](../Jenkinsfile/web/taiwan-weather/deploy/README.md).
 
+### homelab-ansible
+
+`infra/homelab-ansible/ci` polls `maksonlee/homelab-ansible` every ten minutes (the repository has no webhook) and
+runs `checks.sh` in a container built from its Dockerfile: Ubuntu 26.04 by digest with ansible-core and the tools the
+repository's tests run, all from the Ubuntu archive as on that repository's control node. The unit tests may not
+skip any test, since a skip means the image lacks a tool; then every playbook gets a syntax check. The container has
+no network, and jenkins-pipelines is checked out beside the repository (not polled) for the sudo role's pin test.
+The job reads no secret and connects to no host.
+
+`infra/homelab-ansible/check` runs every Monday morning: `--check` of `nginx.yml`, `certbot.yml`, `php.yml` and
+`sudo.yml` for every host, on the agent, which is that repository's control node, with its admin account and SSH key;
+these playbooks need no vault password. There is no `--diff`, so the content of a hand-made change stays out of
+Jenkins: `summarize.py` lists each host that differs with the files its role named, and the archived logs hold the
+rest. Nothing to change is a success, a difference makes the build unstable, and a run that fails or cannot reach a
+host fails it. A check that runs while someone applies a playbook by hand may report that change as a difference.
+
 ## Helpers for jobs with their own Jenkinsfile
 
 A job that cannot use one of the pipeline steps still takes the common parts from the library instead of copying
@@ -210,7 +228,7 @@ release formats and origin helpers.
   it: create the `admin` folder, then post this file to `/job/admin/createItem?name=seed-jobs`.
 - To change an existing job's definition, edit it in Jenkins and keep `jobs/jenkins_jobs.groovy` in step.
 - **Rebuilding Jenkins.** Create the top-level folders (`admin`, `android`, `flutter`, `unity`, `web`, `backstage`,
-  `artifactory`) and the credentials, recreate the seed job as above, and run it: it creates every other job.
+  `artifactory`, `infra`) and the credentials, recreate the seed job as above, and run it: it creates every other job.
   Each job gets its parameters and triggers from its first build. `admin/pipelines-ci` polls instead of using a
   webhook, because a push event for this repository would reach every `githubPush()` job that loads from it.
   `python3 tools/jenkins_inventory.py --check` reports any job whose SCM, branch, script path or lightweight flag

@@ -1,0 +1,81 @@
+// Weekly check of every host against maksonlee/homelab-ansible main: nginx.yml, certbot.yml, php.yml and sudo.yml
+// in check mode, which changes nothing, to find changes made by hand. Ansible runs on the agent, which is the
+// repository's control node, as its admin account with the control node's SSH key, as a run by hand there would;
+// these playbooks need no vault password. jenkins-pipelines is checked out beside the repository, where the sudo
+// role finds the commits it pins.
+//
+// No --diff: what a hand-made change wrote stays out of Jenkins. Each role names the files that differ in its
+// "N to change" line, and summarize.py lists those per host; run --check --diff on the control node to see the
+// content. Nothing to change on any host is a success, a difference makes the build unstable, and a run that fails
+// or cannot reach a host fails it. The logs are archived.
+pipeline {
+    agent { label 'ssh-agent-with-docker' }
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        skipDefaultCheckout()
+        timeout(time: 45, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '52', artifactNumToKeepStr: '52'))
+    }
+
+    triggers {
+        cron('H 4 * * 1')
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                deleteDir()
+                dir('homelab-ansible') {
+                    git branch: 'main', credentialsId: 'vault-github-ssh', poll: false,
+                            url: 'git@github.com:maksonlee/homelab-ansible.git'
+                }
+                dir('jenkins-pipelines') {
+                    checkout(scm: scm, poll: false, changelog: false)
+                }
+                sh '''#!/bin/bash
+set -euo pipefail
+echo "homelab-ansible main: $(git -C homelab-ansible rev-parse HEAD)"
+'''
+            }
+        }
+
+        stage('Check every host') {
+            steps {
+                sh '''#!/bin/bash
+set -euo pipefail
+mkdir logs
+cd homelab-ansible
+ansible-playbook --version | head -n 1
+for playbook in nginx certbot php sudo; do
+  echo "== $playbook.yml --check"
+  status=0
+  ANSIBLE_NOCOLOR=1 ansible-playbook "playbooks/$playbook.yml" --check < /dev/null > "../logs/$playbook.log" 2>&1 ||
+    status=$?
+  printf '%s\\n' "$status" > "../logs/$playbook.rc"
+done
+'''
+                script {
+                    def status = sh(returnStatus: true, script:
+                            'python3 -I jenkins-pipelines/Jenkinsfile/infra/homelab-ansible/check/summarize.py ' +
+                            'logs nginx certbot php sudo')
+                    if (status == 1) {
+                        unstable('A host differs from homelab-ansible: see the summary above')
+                    } else if (status != 0) {
+                        error('A check did not finish: see the summary above and the archived logs')
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            archiveArtifacts(artifacts: 'logs/*', allowEmptyArchive: true)
+        }
+        cleanup {
+            cleanWs(deleteDirs: true, notFailBuild: true)
+        }
+    }
+}

@@ -35,6 +35,7 @@ def projects = [
     [folder: 'web/typing-practice', roles: ['ci'], repo: 'typing-practice', type: 'web'],
     // The folder only: its deploy job is a standalone job below, and the Android app lives in flutter/share-notes.
     [folder: 'web/share-notes', roles: [], repo: 'share-notes', type: 'web'],
+    [folder: 'infra/homelab-ansible', roles: ['ci', 'check'], repo: 'homelab-ansible', type: 'infra'],
 ]
 
 def descriptions = [
@@ -44,6 +45,8 @@ def descriptions = [
     'web/ci'        : 'CI for maksonlee/%s: the repository\'s tests in a container without network access. Triggered by GitHub pushes.',
     'web/release'   : 'Manual release for maksonlee/%s: builds and smoke-tests a Linux release archive.',
     'flutter/release': 'Manual Google Play release for maksonlee/%s: release-branch commit only, quality gates, signed release AAB, then a manual approval before any Play access.',
+    'infra/ci'      : 'CI for maksonlee/%s: the unit tests and a syntax check of every playbook in a container without network access, reading no secret and connecting to no host. Polls the repository every ten minutes.',
+    'infra/check'   : 'Weekly check of every host against maksonlee/%s main: the managed playbooks in check mode, without --diff. Nothing to change is a success; a host that differs makes the build unstable.',
 ]
 
 // Jobs with their own Jenkinsfile instead of androidRelease or flutterRelease.

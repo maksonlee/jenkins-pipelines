@@ -31,6 +31,9 @@ python3 -B -m unittest discover -s Jenkinsfile/web/veil-backend/deploy -p 'test_
 echo '== Taiwan Weather deploy tests'
 python3 -B -m unittest discover -s Jenkinsfile/web/taiwan-weather/deploy -p 'test_*.py'
 
+echo '== homelab-ansible check summary tests'
+python3 -B -m unittest discover -s Jenkinsfile/infra/homelab-ansible/check -p 'test_*.py'
+
 echo '== Groovy syntax'
 work=$(mktemp -d "${TMPDIR:-/tmp}/groovy-check.XXXXXX")
 trap 'rm -rf "$work"' EXIT

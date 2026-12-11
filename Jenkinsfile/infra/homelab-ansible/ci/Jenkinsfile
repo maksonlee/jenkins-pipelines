@@ -1,0 +1,62 @@
+// CI for maksonlee/homelab-ansible main: the unit tests, none of them skipped, and a syntax check of every playbook
+// (checks.sh beside this file), in a container built from the Dockerfile beside it (Ubuntu 26.04 with ansible-core
+// and the tools the tests run, from the Ubuntu archive as on the repository's control node), without a network.
+// jenkins-pipelines is checked out beside the repository, where the sudo role's pin test looks for it. The job reads
+// no secret and connects to no host.
+//
+// It polls: the repository has no GitHub webhook. The jenkins-pipelines checkout is not polled, so that a push there
+// does not start this job.
+pipeline {
+    agent { label 'ssh-agent-with-docker' }
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        skipDefaultCheckout()
+        timeout(time: 20, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+    }
+
+    triggers {
+        pollSCM('H/10 * * * *')
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                deleteDir()
+                dir('homelab-ansible') {
+                    git branch: 'main', credentialsId: 'vault-github-ssh',
+                            url: 'git@github.com:maksonlee/homelab-ansible.git'
+                }
+                dir('jenkins-pipelines') {
+                    checkout(scm: scm, poll: false, changelog: false)
+                }
+                sh '''#!/bin/bash
+set -euo pipefail
+echo "homelab-ansible main: $(git -C homelab-ansible rev-parse HEAD)"
+echo "jenkins-pipelines: $(git -C jenkins-pipelines rev-parse HEAD)"
+'''
+            }
+        }
+
+        stage('Tests and syntax') {
+            steps {
+                sh '''#!/bin/bash
+set -euo pipefail
+job=jenkins-pipelines/Jenkinsfile/infra/homelab-ansible/ci
+image=$(docker build --quiet "$job")
+docker run --rm --init --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 \\
+  -e ANSIBLE_NOCOLOR=1 -v "$WORKSPACE:$WORKSPACE" -w "$WORKSPACE/homelab-ansible" "$image" \\
+  bash "$WORKSPACE/$job/checks.sh"
+'''
+            }
+        }
+    }
+
+    post {
+        cleanup {
+            cleanWs(deleteDirs: true, notFailBuild: true)
+        }
+    }
+}
