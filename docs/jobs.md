@@ -180,11 +180,15 @@ no network, and jenkins-pipelines is checked out beside the repository (not poll
 The job reads no secret and connects to no host.
 
 `infra/homelab-ansible/check` runs every Monday morning: `--check` of `nginx.yml`, `certbot.yml`, `php.yml`,
-`sudo.yml`, `ssh.yml`, `time.yml`, `updates.yml`, `zabbix_agent.yml` and `services.yml` for every host, on the agent,
-which is that repository's control node, with its admin account and SSH key; these playbooks need no vault password.
-There is no `--diff`, so the content of a hand-made change stays out of Jenkins: `summarize.py` lists each host that
-differs with the files its role named, and the archived logs hold the rest. Nothing to change is a success, a
-difference makes the build unstable, and a run that fails or cannot reach a host fails it, as `time.yml` does when a
+`sudo.yml`, `ssh.yml`, `time.yml`, `updates.yml`, `zabbix_agent.yml`, `services.yml` and `certbot_check.yml` for every
+host, on the agent, which is that repository's control node, with its admin account and SSH key; these playbooks need
+no vault password. There is no `--diff`, so the content of a hand-made change stays out of Jenkins: `summarize.py`
+lists each host that differs with the files its role named, and the archived logs hold the rest. `certbot_check.yml`
+changes nothing in any mode: it reads certbot's renewals and ends with a list of what to look at (a certificate with
+less than a quarter of its lifetime left, `certbot.timer` not active and enabled, `certbot.service` without a
+successful run in two days, or a renewal or the Cloudflare credentials' owner and mode not as the inventory says),
+which `summarize.py` shows. Nothing to change and nothing to look at is a success, a difference or something to look
+at makes the build unstable, and a run that fails or cannot reach a host fails it, as `time.yml` does when a
 host's clock is not kept in step as homelab-ansible expects (not synchronized, or its time program's settings changed
 by hand), `updates.yml` when a host does not update itself as it expects (unattended-upgrades or needrestart changed
 by hand, or a file of its own added to their settings), `zabbix_agent.yml` when a host's Zabbix agent does not run as

@@ -2,6 +2,7 @@
 
 import importlib.util
 import io
+import json
 import tempfile
 import unittest
 import unittest.mock
@@ -85,6 +86,54 @@ class SummarizeTest(unittest.TestCase):
         self.assertEqual(status, summarize.FAILED)
         self.assertIn("php: the run failed (exit status 4; no recap)", out)
         self.assertIn("sudo: no log or exit status", out)
+
+    def look_at(self, lines, rc=0, failed_host=None):
+        # certbot_check.yml's log: the hosts' reads, then the report that its "Show the report" task prints.
+        shown = json.dumps({"msg": lines}, indent=4)
+        rows = [("app", 0, 0, 0), ("ldap", 0, 0, 1 if failed_host == "ldap" else 0), ("localhost", 0, 0, 0)]
+        text = (f"TASK [Show the report] ****\nok: [localhost] => {shown}\n\n" if lines is not None else "")
+        self.write("certbot_check", text + "TASK [Stop when a host's output was missing or incomplete] ****\n"
+                   "ok: [localhost]\n\n" + recap(*rows), rc=rc)
+
+    def test_certbot_check_with_nothing_to_look_at_succeeds(self):
+        self.look_at(["app: 1 renewals; certbot.timer active, enabled", "  app.example: dns-cloudflare, expires "
+                      "2027-02-16 (67 days left)", "", "Nothing to look at."])
+        status, out = self.run_main("certbot_check")
+        self.assertEqual(status, summarize.SUCCESS)
+        self.assertEqual(out, "certbot_check: 2 hosts, nothing to look at\n")
+
+    def test_what_certbot_check_lists_makes_it_differ(self):
+        self.look_at(["app: 1 renewals", "", "To look at:",
+                      "- app app.example: renewal overdue, 20.0 of 90 days left",
+                      "- ldap: certbot.service last ran on 2026-12-01 04:12 UTC, 10.2 days ago"])
+        status, out = self.run_main("certbot_check")
+        self.assertEqual(status, summarize.DIFFERS)
+        self.assertEqual(out.splitlines(), [
+            "certbot_check: 2 hosts, 2 to look at",
+            "  - app app.example: renewal overdue, 20.0 of 90 days left",
+            "  - ldap: certbot.service last ran on 2026-12-01 04:12 UTC, 10.2 days ago",
+        ])
+
+    def test_certbot_check_without_its_list_fails(self):
+        for lines in (None, ["app: 1 renewals"], [{"line": "Nothing to look at."}]):
+            with self.subTest(lines=lines):
+                self.look_at(lines)
+                status, out = self.run_main("certbot_check")
+                self.assertEqual(status, summarize.FAILED)
+                self.assertEqual(out, "certbot_check: the run left no list of what to look at\n")
+
+    def test_a_failed_certbot_check_fails_whatever_its_list_says(self):
+        self.look_at(["", "Nothing to look at."], rc=2, failed_host="ldap")
+        status, out = self.run_main("certbot_check")
+        self.assertEqual(status, summarize.FAILED)
+        self.assertIn("certbot_check: the run failed (exit status 2; failed or unreachable: ldap)", out)
+
+    def test_other_playbooks_are_not_read_for_a_list(self):
+        # Only the playbooks in LOOK_AT_PLAYBOOKS are read for a list; the others keep their "N to change" lines.
+        self.write("nginx", report("app", "1 to change: /etc/nginx/x") + "\nNothing to look at.\n"
+                   + recap(("app", 1, 0, 0)))
+        status, _ = self.run_main("nginx")
+        self.assertEqual(status, summarize.DIFFERS)
 
     def test_only_the_last_recap_counts(self):
         # A host named in a task's output before the recap is not a recap row.

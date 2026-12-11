@@ -5,10 +5,13 @@ Usage: summarize.py LOG_DIR PLAYBOOK...
 
 Each PLAYBOOK has LOG_DIR/<playbook>.log (ansible-playbook's output, run with --check and without --diff) and
 LOG_DIR/<playbook>.rc (its exit status). Prints one line per playbook and, below it, each host that differs, with
-the "N to change: ..." line its role reported, which names files but holds none of their content. Exits 0 when every
-host had nothing to change, 1 when a host differs, and 2 when a run failed, reached no host or left no recap.
+the "N to change: ..." line its role reported, which names files but holds none of their content. certbot_check.yml
+changes nothing and ends with a list of what to look at instead, which is printed below its line. Exits 0 when every
+host had nothing to change and nothing was to look at, 1 when a host differs or something is to look at, and 2 when
+a run failed, reached no host, or left no recap or no list of what to look at.
 """
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -21,12 +24,34 @@ RECAP = re.compile(
 # A role's report: `ok: [host] => {` and, on the next line, `"msg": "N to change..."`.
 REPORT = re.compile(r'^ok: \[(?P<host>[^\]]+)\] => \{\n\s+"msg": "(?P<msg>\d+ to change[^"\n]*)"', re.M)
 COUNTS = re.compile(r"(\d+) to (?:change|remove)")
+# The playbooks that end with a list of what to look at, which their "Show the report" task prints on localhost:
+# `ok: [localhost] => {`, the JSON of its "msg" list and `}`. The list ends with "Nothing to look at." or with
+# "To look at:" and a "- ..." line for each thing to look at.
+LOOK_AT_PLAYBOOKS = ("certbot_check",)
+LOOK_AT = re.compile(r"^TASK \[Show the report\][^\n]*\nok: \[localhost\] => (\{\n.*?\n\})$", re.M | re.S)
 
 SUCCESS, DIFFERS, FAILED = 0, 1, 2
 
 
 def hosts(n):
     return f"{n} host" + ("" if n == 1 else "s")
+
+
+def look_at(playbook, text, recap):
+    """Return (status, lines) for a playbook in LOOK_AT_PLAYBOOKS whose run did not fail."""
+    found = LOOK_AT.search(text)
+    try:
+        msg = json.loads(found[1])["msg"] if found else None
+    except (ValueError, KeyError, TypeError):
+        msg = None
+    if (not isinstance(msg, list) or not all(isinstance(line, str) for line in msg)
+            or not {"Nothing to look at.", "To look at:"} & set(msg)):
+        return FAILED, [f"{playbook}: the run left no list of what to look at"]
+    read = hosts(sum(1 for host in recap if host != "localhost"))
+    if "To look at:" in msg:
+        items = msg[msg.index("To look at:") + 1:]
+        return DIFFERS, [f"{playbook}: {read}, {len(items)} to look at"] + [f"  {item}" for item in items]
+    return SUCCESS, [f"{playbook}: {read}, nothing to look at"]
 
 
 def summarize(log_dir, playbook):
@@ -51,6 +76,8 @@ def summarize(log_dir, playbook):
         if broken:
             why.append("failed or unreachable: " + ", ".join(broken))
         return FAILED, [f"{playbook}: the run failed ({'; '.join(why)})"]
+    if playbook in LOOK_AT_PLAYBOOKS:
+        return look_at(playbook, text, recap)
 
     differ = []
     for host in sorted(recap):

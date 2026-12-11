@@ -1,13 +1,15 @@
 // Weekly check of every host against maksonlee/homelab-ansible main: nginx.yml, certbot.yml, php.yml, sudo.yml,
 // ssh.yml, time.yml, updates.yml, zabbix_agent.yml and services.yml in check mode, which changes nothing, to find
-// changes made by hand. Ansible runs on the agent, which is the repository's control node, as its admin account with
-// the control node's SSH key, as a run by hand there would; these playbooks need no vault password. jenkins-pipelines
-// is checked out beside the repository, where the sudo role finds the commits it pins.
+// changes made by hand, and certbot_check.yml, which only reads certbot's renewals, to find a certificate that stops
+// renewing. Ansible runs on the agent, which is the repository's control node, as its admin account with the control
+// node's SSH key, as a run by hand there would; these playbooks need no vault password. jenkins-pipelines is checked
+// out beside the repository, where the sudo role finds the commits it pins.
 //
 // No --diff: what a hand-made change wrote stays out of Jenkins. Each role names the files that differ in its
 // "N to change" line, and summarize.py lists those per host; run --check --diff on the control node to see the
-// content. Nothing to change on any host is a success, a difference makes the build unstable, and a run that fails
-// or cannot reach a host fails it. The logs are archived.
+// content. certbot_check.yml ends with a list of what to look at, which summarize.py shows. Nothing to change on any
+// host and nothing to look at is a success, a difference or something to look at makes the build unstable, and a run
+// that fails or cannot reach a host fails it. The logs are archived.
 pipeline {
     agent { label 'ssh-agent-with-docker' }
 
@@ -48,7 +50,7 @@ set -euo pipefail
 mkdir logs
 cd homelab-ansible
 ansible-playbook --version | head -n 1
-for playbook in nginx certbot php sudo ssh time updates zabbix_agent services; do
+for playbook in nginx certbot php sudo ssh time updates zabbix_agent services certbot_check; do
   echo "== $playbook.yml --check"
   status=0
   ANSIBLE_NOCOLOR=1 ansible-playbook "playbooks/$playbook.yml" --check < /dev/null > "../logs/$playbook.log" 2>&1 ||
@@ -59,9 +61,10 @@ done
                 script {
                     def status = sh(returnStatus: true, script:
                             'python3 -I jenkins-pipelines/Jenkinsfile/infra/homelab-ansible/check/summarize.py ' +
-                            'logs nginx certbot php sudo ssh time updates zabbix_agent services')
+                            'logs nginx certbot php sudo ssh time updates zabbix_agent services certbot_check')
                     if (status == 1) {
-                        unstable('A host differs from homelab-ansible: see the summary above')
+                        unstable('A host differs from homelab-ansible or certbot_check.yml lists something to look ' +
+                                'at: see the summary above')
                     } else if (status != 0) {
                         error('A check did not finish: see the summary above and the archived logs')
                     }
