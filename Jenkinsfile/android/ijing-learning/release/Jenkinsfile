@@ -6,5 +6,6 @@ androidRelease(
     packageName: 'com.maksonlee.ijinglearning',
     tracks: ['internal'],
     releaseStatuses: ['draft'],
+    saveDefaultListing: true,
     verifyUploadCertificate: true
 )

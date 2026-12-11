@@ -177,7 +177,7 @@ class AndroidReleaseContractTest(unittest.TestCase):
             job.parent.parent.name for job in native_jobs
             if "saveDefaultListing: true" in job.read_text(encoding="utf-8")
         ]
-        self.assertEqual(enabled, ["chinese-almanac"])
+        self.assertCountEqual(enabled, ["chinese-almanac", "ijing-learning"])
         self.assertIn("config.saveDefaultListing ? ['default-listing'] : []", STEP)
         self.assertIn("GIT_REF must be a full commit SHA for a default store listing save", STEP)
         approval = STEP.index("input(id: 'ApproveDefaultListing'")

@@ -188,7 +188,7 @@ verified Internal draft mode.
 | `android/bluetoothfinder/{ci,release}` | branch `2.x`; same as beepbeep |
 | `android/float-level/{ci,release}` | package `com.maksonlee.floatinglevel`; same as beepbeep |
 | `android/headshot-maker-android/{ci,release}` | package `com.maksonlee.headshotmaker`; same as beepbeep |
-| `android/ijing-learning/{ci,release}` | `main`; unit tests, debug lint and both debug APKs; signed AAB with upload certificate verification; approval for an Internal draft |
+| `android/ijing-learning/{ci,release}` | `main`; unit tests, debug lint and both debug APKs; signed AAB with upload certificate verification; approval for an Internal draft; separate Default store listing operation |
 | `android/taiwandrive/{ci,release}` | engine and pack JVM tests; CI also runs the pipeline, server and script Python suites; alpha/internal; no bundled offline pack; signer checked against Vault |
 | `android/taiwan-weather/{ci,release}` | standard debug outputs with in-process Kotlin; release adds release lint, checks the signer against Vault, rejects demo resources, and stages the first Internal draft with its listing |
 | `android/chinese-almanac/{ci,release}` | Standard debug reports and APKs with in-process Kotlin. Release adds release lint, checks the signer against Vault, and defaults to Internal draft with completed available. Its Default store listing has a separate metadata operation. |
@@ -215,6 +215,14 @@ The manual release job targets `com.maksonlee.ijinglearning`. With the default
 AAB and verification evidence. Publishing also requires the Play app and its
 upload key registration. Approval is specific to an Internal draft of the
 verified bundle and its release notes.
+
+Choose `PLAY_TRACK=default-listing`, `PLAY_RELEASE_STATUS=draft`, and a full
+`GIT_REF` on `main` to prepare the English, Traditional Chinese and Simplified
+Chinese listings from `app/src/main/play/listings`. With `PUBLISH_TO_PLAY=true`,
+the approval shows the source commit and listing plan checksum. Provide the
+version code and AAB checksum of the existing Internal draft. Choose `submit`
+to send the listing and any queued changes for this app for review. The job
+verifies the existing release and applies the approved listing operation.
 
 ### Prepare listings for an existing Internal release
 
