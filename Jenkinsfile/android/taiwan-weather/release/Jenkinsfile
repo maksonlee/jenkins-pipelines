@@ -6,13 +6,11 @@ androidRelease(
     verifyTasks: [':app:testDebugUnitTest', ':app:lintDebug', ':app:lintRelease'],
     kotlinInProcess: true,
     tracks: ['internal'],
-    releaseStatuses: ['draft'],
+    releaseStatuses: ['draft', 'completed'],
     verifyUploadCertificate: true,
     publishListingsWithRelease: true,
-    verifyInternalDraft: true,
-    verifyInitialListing: true,
+    verifyInternalUpdate: true,
     dataSafetyPath: 'distribution/google-play/data-safety.csv',
     privacyPolicyUrl: 'https://taiwan-weather.maksonlee.com/privacy',
-    forbiddenAabEntry: '^base/assets/v1/',
-    approvalNote: 'Save the first release and store listing as an Internal draft.'
+    forbiddenAabEntry: '^base/assets/v1/'
 )

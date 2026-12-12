@@ -169,6 +169,26 @@ notes and updated listing text, then the job discards the read edit.
 that draft edit. It checks the details and image hashes again in the read edit. An existing image
 set that differs from the approved files causes validation to stop without committing.
 
+`verifyInternalUpdate: true` requires the Internal track, completed status for publication, the
+verified upload signer and store listing files. The approval asks for the preceding Internal
+version code and AAB SHA-256 from its verified Play receipt. The update checks that exact
+predecessor in the upload edit, allows its status to be `draft` or `completed`, and requires other
+tracks to have no releases. The signed candidate must have a new version code. The upload uses
+the Play files from the approved commit, checks the existing listing text, app details and other
+configured graphic sets, and replaces only the phone screenshot sets that differ. It includes the
+approved release notes for every listing locale.
+
+The Internal update validates the edit and uses `ERROR_IF_IN_REVIEW` when committing. A rejected
+commit stops the job. A successful edit may send other queued app changes for review. A fresh
+read edit checks the sole Internal release, its completed status, bundle hash, notes, listing and
+image hashes. Earlier bundles can remain in the bundle inventory. The readback does not establish
+the result of any Google review or delivery to a tester.
+
+For Taiwan Weather, select `PLAY_TRACK=internal` and `PLAY_RELEASE_STATUS=completed` for an
+approved upload. If Jenkins still shows only the previous `draft` choice after changing the
+job definition, first verify the chosen commit with `PUBLISH_TO_PLAY=false` and the existing
+`draft` choice. The verification run refreshes the job choices and does not contact Play.
+
 Projects with `dataSafetyPath` and `privacyPolicyUrl` offer `PLAY_TRACK=data-safety` for an
 independent declaration. The job validates and archives the CSV from `GIT_REF` and checks the
 public HTTPS privacy page. With `PUBLISH_TO_PLAY=true` a separate approval identifies the package,
@@ -190,7 +210,7 @@ verified Internal draft mode.
 | `android/headshot-maker-android/{ci,release}` | package `com.maksonlee.headshotmaker`; same as beepbeep |
 | `android/ijing-learning/{ci,release}` | `main`; unit tests, debug lint and both debug APKs; signed AAB with upload certificate verification; approval for an Internal draft; separate Default store listing operation |
 | `android/taiwandrive/{ci,release}` | engine and pack JVM tests; CI also runs the pipeline, server and script Python suites; alpha/internal; no bundled offline pack; signer checked against Vault |
-| `android/taiwan-weather/{ci,release}` | standard debug outputs with in-process Kotlin; release adds release lint, checks the signer against Vault, rejects demo resources, and stages the first Internal draft with its listing |
+| `android/taiwan-weather/{ci,release}` | Standard debug outputs with in-process Kotlin. Release adds release lint, verifies the signer, rejects demo resources, and updates a verified existing Internal release to completed with approved phone screenshots and release notes. |
 | `android/chinese-almanac/{ci,release}` | Standard debug reports and APKs with in-process Kotlin. Release adds release lint, checks the signer against Vault, and defaults to Internal draft with completed available. Its Default store listing has a separate metadata operation. |
 | `android/gst-stream-wall/ci` | own Jenkinsfile: unit tests, debug lint and the shell debug APK in the gst image; one Gradle worker |
 | `android/termstay/ci` | own Jenkinsfile and image (Ubuntu 26.04 with the packages its DEVELOPMENT.md lists): the repository's setup script and `tool/build-android.ps1 -Abi x86_64`, with its own toolchains cached on the agent |

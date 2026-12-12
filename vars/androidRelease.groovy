@@ -60,6 +60,10 @@ def call(Map cfg) {
                                     !(params.PLAY_RELEASE_STATUS in config.releaseStatuses)) {
                                     error 'PLAY_TRACK or PLAY_RELEASE_STATUS is not offered for this project'
                                 }
+                                if (config.verifyInternalUpdate && params.PUBLISH_TO_PLAY && params.PLAY_TRACK in config.tracks &&
+                                    params.PLAY_RELEASE_STATUS != 'completed') {
+                                    error 'A verified Internal update requires PLAY_RELEASE_STATUS=completed'
+                                }
                                 env.GIT_REF = gitRef
                             }
                         }
@@ -128,8 +132,8 @@ def call(Map cfg) {
                             }
                             stash name: 'android-release-aab', includes: config.evidence
                             script {
-                                if (config.verifyInitialListing && params.PUBLISH_TO_PLAY) {
-                                    stash name: 'android-initial-listing', includes: "${config.module}/src/main/play/**"
+                                if ((config.verifyInitialListing || config.verifyInternalUpdate) && params.PUBLISH_TO_PLAY) {
+                                    stash name: 'android-release-listing', includes: "${config.module}/src/main/play/**"
                                 }
                             }
                             archiveArtifacts artifacts: config.evidence, fingerprint: true
@@ -180,13 +184,38 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                 when { expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK in config.tracks } }
                 options { timeout(time: config.approvalTimeoutMinutes, unit: 'MINUTES') }
                 steps {
-                    input message: "Upload ${config.packageName} ${env.RELEASE_VERSION_NAME} (${env.RELEASE_VERSION_CODE}) " +
-                        "from ${env.RELEASE_COMMIT}, AAB SHA-256 ${env.RELEASE_AAB_SHA256}, signed by certificate " +
-                        "SHA-256 ${env.RELEASE_SIGNER_SHA256}" +
-                        (config.verifyUploadCertificate ? ' (matches Vault certificate_sha256)' : '') + ', to Google Play ' +
-                        "${params.PLAY_TRACK} as ${params.PLAY_RELEASE_STATUS}" +
-                        (config.publishListingsWithRelease ? ', together with the store listing from this commit?' : '?') +
-                        (config.approvalNote ? " ${config.approvalNote}" : '')
+                    script {
+                        def approval = "Upload ${config.packageName} ${env.RELEASE_VERSION_NAME} (${env.RELEASE_VERSION_CODE}) " +
+                            "from ${env.RELEASE_COMMIT}, AAB SHA-256 ${env.RELEASE_AAB_SHA256}, signed by certificate " +
+                            "SHA-256 ${env.RELEASE_SIGNER_SHA256}" +
+                            (config.verifyUploadCertificate ? ' (matches Vault certificate_sha256)' : '') + ', to Google Play ' +
+                            "${params.PLAY_TRACK} as ${params.PLAY_RELEASE_STATUS}" +
+                            (config.verifyInternalUpdate ? ', with the phone screenshots from this commit?' :
+                                config.publishListingsWithRelease ? ', together with the store listing from this commit?' : '?') +
+                            (config.approvalNote ? " ${config.approvalNote}" : '')
+                        if (config.verifyInternalUpdate) {
+                            def previous = input id: 'ApproveInternalUpdate',
+                                message: approval + ' Enter the approved identity of the existing Internal release. ' +
+                                    'Play will reject the update if changes are already in review. ' +
+                                    'An accepted edit can send other queued app changes for review.',
+                                parameters: [
+                                    string(name: 'PREVIOUS_INTERNAL_VERSION_CODE', trim: true,
+                                        description: 'Version code in the verified previous Play release receipt'),
+                                    string(name: 'PREVIOUS_INTERNAL_AAB_SHA256', trim: true,
+                                        description: 'AAB SHA-256 in the verified previous Play release receipt')
+                                ]
+                            def version = previous.PREVIOUS_INTERNAL_VERSION_CODE?.trim()
+                            def sha = previous.PREVIOUS_INTERNAL_AAB_SHA256?.trim()?.toLowerCase()
+                            if (!(version ==~ /^[1-9][0-9]{0,9}$/) || !(sha ==~ /^[a-f0-9]{64}$/) ||
+                                version.toLong() >= env.RELEASE_VERSION_CODE.toLong()) {
+                                error 'The approved previous Internal AAB identity must contain a lower version code and SHA-256'
+                            }
+                            env.PREVIOUS_INTERNAL_VERSION_CODE = version
+                            env.PREVIOUS_INTERNAL_AAB_SHA256 = sha
+                        } else {
+                            input message: approval
+                        }
+                    }
                 }
             }
 
@@ -196,12 +225,12 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                 options { timeout(time: 30, unit: 'MINUTES') }
                 steps {
                     script {
-                        if (config.verifyInitialListing) {
+                        if (config.verifyInitialListing || config.verifyInternalUpdate) {
                             deleteDir()
                         }
                         unstash 'android-release-aab'
-                        if (config.verifyInitialListing) {
-                            unstash 'android-initial-listing'
+                        if (config.verifyInitialListing || config.verifyInternalUpdate) {
+                            unstash 'android-release-listing'
                         }
                         withEnv(["RELEASE_AAB=${config.aab}", "PUBLICATION_DIR=${config.publicationDir}"]) {
                             sh libraryResource('android/release/stage-verified-aab.sh')
@@ -220,7 +249,10 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                             releaseNotesDir: "${playRoot}/release-notes",
                             metadataRoot: config.publishListingsWithRelease ? playRoot : '',
                             verifyInternalDraft: config.verifyInternalDraft,
-                            verifyInitialListing: config.verifyInitialListing
+                            verifyInitialListing: config.verifyInitialListing,
+                            verifyInternalUpdate: config.verifyInternalUpdate,
+                            previousInternalVersionCode: config.verifyInternalUpdate ? env.PREVIOUS_INTERNAL_VERSION_CODE : '',
+                            previousInternalAabSha256: config.verifyInternalUpdate ? env.PREVIOUS_INTERNAL_AAB_SHA256 : ''
                         )
                     }
                 }
@@ -374,6 +406,7 @@ def androidReleaseConfig(Map cfg) {
         publishListingsWithRelease: cfg.publishListingsWithRelease == true,
         verifyInternalDraft      : cfg.verifyInternalDraft == true,
         verifyInitialListing     : cfg.verifyInitialListing == true,
+        verifyInternalUpdate     : cfg.verifyInternalUpdate == true,
         updateDraftListing       : cfg.updateDraftListing == true,
         saveDefaultListing       : cfg.saveDefaultListing == true,
         defaultListingStatuses   : (cfg.defaultListingStatuses ?: []) as List,
@@ -435,6 +468,10 @@ def androidReleaseConfig(Map cfg) {
     }
     if (config.verifyInitialListing && !(config.verifyInternalDraft && config.publishListingsWithRelease)) {
         error 'androidRelease: verifyInitialListing requires verifyInternalDraft and publishListingsWithRelease'
+    }
+    if (config.verifyInternalUpdate && (config.verifyInternalDraft || config.tracks != ['internal'] ||
+        !config.releaseStatuses.contains('completed') || !config.publishListingsWithRelease || !config.verifyUploadCertificate)) {
+        error 'androidRelease: verifyInternalUpdate requires Internal completed, verified signer, and listing publication'
     }
     if (config.dataSafetyPath && (!(config.dataSafetyPath ==~ /^[A-Za-z0-9_][A-Za-z0-9_.\/-]*\.csv$/) ||
             config.dataSafetyPath.contains('..') || !(config.privacyPolicyUrl ==~ /^https:\/\/[a-zA-Z0-9.-]+\/[a-zA-Z0-9_\/-]+$/))) {

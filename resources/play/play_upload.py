@@ -11,6 +11,9 @@ Environment:
                            default-language.txt) are synced into the same edit when present.
   PLAY_VERIFY_INTERNAL_DRAFT  Bootstrap an unpublished app on Internal without canceling reviews and verify readback.
   PLAY_VERIFY_INITIAL_LISTING  Verify initial-draft listing details and image hashes before and after commit.
+  PLAY_VERIFY_INTERNAL_UPDATE  Verify and replace a previously approved Internal release.
+  PLAY_PREVIOUS_INTERNAL_VERSION_CODE  Approved predecessor's version code for an Internal update.
+  PLAY_PREVIOUS_INTERNAL_AAB_SHA256  Approved predecessor's AAB hash for an Internal update.
 
 One edit uploads the bundle, syncs listing text, graphics and app details, sets the track release and is
 committed. Flutter, native Android and veil-android releases all upload through this tool.
@@ -20,6 +23,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -159,7 +163,8 @@ def plan_draft_listings(token: str, edit_url: str, metadata_root: str) -> dict:
     return plan
 
 
-def sync_listing_metadata(token: str, package_name: str, edit_id: str, metadata_root: str, draft_plan=None) -> dict:
+def sync_listing_metadata(token: str, package_name: str, edit_id: str, metadata_root: str, draft_plan=None,
+                          *, update_phone_screenshots=False) -> dict:
     listings_root = pathlib.Path(metadata_root) / 'listings'
     if not metadata_root or not listings_root.is_dir():
         print(f'No Play listing metadata found at {listings_root}; skipping listing sync.')
@@ -177,13 +182,22 @@ def sync_listing_metadata(token: str, package_name: str, edit_id: str, metadata_
         else:
             method, listing = draft_plan.get(language_dir.name, ('', {}))
         if listing:
-            play_api.request_json(method, listings_url + f'/{language}', token=token, data=listing)
             updated[language] = listing
-            print(f'Updated Play listing text for {language_dir.name}.')
+            if not update_phone_screenshots:
+                play_api.request_json(method, listings_url + f'/{language}', token=token, data=listing)
+                print(f'Updated Play listing text for {language_dir.name}.')
 
         for image_type, images in listing_image_sets(language_dir):
             path = f'/edits/{edit_id}/listings/{language}/{play_api.quote(image_type)}'
-            if draft_plan is not None:
+            if update_phone_screenshots:
+                if image_type != 'phoneScreenshots':
+                    continue
+                current = listing_image_hashes(token, base + path)
+                if current == image_hashes(images):
+                    continue
+                if current:
+                    play_api.request_json('DELETE', base + path, token=token)
+            elif draft_plan is not None:
                 if play_api.request_json('GET', base + path, token=token).get('images'):
                     print(f'Kept existing Play {image_type} image(s) for {language_dir.name}.')
                     continue
@@ -198,8 +212,7 @@ def sync_listing_metadata(token: str, package_name: str, edit_id: str, metadata_
     return updated
 
 
-def sync_app_details(token: str, package_name: str, edit_id: str, metadata_root: str) -> dict:
-    """Send the contact details and default language kept beside the listings, when the project keeps any."""
+def listing_details(metadata_root: str) -> dict:
     if not metadata_root:
         return {}
     details = {}
@@ -207,6 +220,12 @@ def sync_app_details(token: str, package_name: str, edit_id: str, metadata_root:
         path = pathlib.Path(metadata_root) / name
         if path.is_file():
             details[field] = read_required_text(path)
+    return details
+
+
+def sync_app_details(token: str, package_name: str, edit_id: str, metadata_root: str) -> dict:
+    """Send the contact details and default language kept beside the listings, when the project keeps any."""
+    details = listing_details(metadata_root)
     if not details:
         return {}
     play_api.request_json('PATCH', play_api.app_url(package_name) + f'/edits/{edit_id}/details', token=token, data=details)
@@ -214,7 +233,16 @@ def sync_app_details(token: str, package_name: str, edit_id: str, metadata_root:
     return details
 
 
-def verify_listing_assets(token: str, edit_url: str, metadata_root: str, details: dict) -> None:
+def image_hashes(images):
+    return [hashlib.sha256(image.read_bytes()).hexdigest() for image in images]
+
+
+def listing_image_hashes(token: str, url: str) -> list:
+    images = play_api.request_json('GET', url, token=token).get('images', [])
+    return [play_api.sha256_hex(image.get('sha256', '')) for image in images]
+
+
+def verify_listing_assets(token: str, edit_url: str, metadata_root: str, details: dict, *, before_screenshot_update=False) -> None:
     if details:
         current = play_api.request_json('GET', edit_url + '/details', token=token)
         if any(current.get(key) != value for key, value in details.items()):
@@ -223,11 +251,10 @@ def verify_listing_assets(token: str, edit_url: str, metadata_root: str, details
         if not locale.is_dir():
             continue
         for image_type, images in listing_image_sets(locale):
+            if before_screenshot_update and image_type == 'phoneScreenshots':
+                continue
             url = edit_url + f'/listings/{play_api.quote(locale.name)}/{play_api.quote(image_type)}'
-            uploaded = play_api.request_json('GET', url, token=token).get('images', [])
-            actual = [play_api.sha256_hex(image.get('sha256', '')) for image in uploaded]
-            expected = [hashlib.sha256(image.read_bytes()).hexdigest() for image in images]
-            if actual != expected:
+            if listing_image_hashes(token, url) != image_hashes(images):
                 raise SystemExit(f'Google Play {locale.name} {image_type} differs from the approved image set')
 
 
@@ -251,35 +278,95 @@ def has_existing_bundle(token: str, edit_url: str, version_code: str, sha256: st
     return bool(bundles)
 
 
-def verify_committed_draft(token: str, base: str, version_code: str, sha256: str, listings: dict, notes: list,
-                           metadata_root='', details=None) -> None:
+def internal_release(token: str, edit_url: str, version_code: str, statuses: tuple) -> dict:
+    internal = play_api.request_json('GET', edit_url + '/tracks/internal', token=token)
+    releases = internal.get('releases', [])
+    if (internal.get('track', 'internal') != 'internal' or len(releases) != 1
+            or releases[0].get('status') not in statuses
+            or list(map(str, releases[0].get('versionCodes', []))) != [version_code]):
+        raise SystemExit('Google Play did not show the approved version and status as the sole Internal release')
+    tracks = play_api.request_json('GET', edit_url + '/tracks', token=token).get('tracks', [])
+    if any(track.get('track') != 'internal' and track.get('releases') for track in tracks):
+        raise SystemExit('Google Play found a release outside the Internal track')
+    return releases[0]
+
+
+def verify_internal_bundle(token: str, edit_url: str, version_code: str, sha256: str) -> None:
+    bundles = play_api.request_json('GET', edit_url + '/bundles', token=token).get('bundles', [])
+    matches = [entry for entry in bundles if str(entry.get('versionCode')) == version_code]
+    verify_play_bundle(matches[0] if len(matches) == 1 else {}, version_code, sha256)
+
+
+def verify_listing_text(token: str, edit_url: str, listings: dict) -> None:
+    for language, expected in listings.items():
+        listing = play_api.request_json('GET', edit_url + f'/listings/{language}', token=token)
+        if any(listing.get(key) != value for key, value in expected.items()):
+            raise SystemExit(f'Google Play listing text differs from the approved {language} listing')
+
+
+def verify_committed_internal_release(token: str, base: str, version_code: str, sha256: str, listings: dict, notes: list,
+                                      status: str, metadata_root='', details=None) -> None:
     read_edit = play_api.request_json('POST', base + '/edits', token=token)
     read_url = base + '/edits/' + play_api.quote(read_edit['id'])
     try:
-        releases = play_api.request_json('GET', read_url + '/tracks/internal', token=token).get('releases', [])
-        if (len(releases) != 1 or releases[0].get('status') != 'draft'
-                or list(map(str, releases[0].get('versionCodes', []))) != [version_code]):
-            raise SystemExit('Google Play readback did not show the expected version as the sole Internal draft')
-        tracks = play_api.request_json('GET', read_url + '/tracks', token=token).get('tracks', [])
-        if any(track.get('track') != 'internal' and track.get('releases') for track in tracks):
-            raise SystemExit('Google Play readback found a release outside the Internal track')
+        release = internal_release(token, read_url, version_code, (status,))
         expected_notes = {note['language']: note['text'] for note in notes}
-        read_notes = {note['language']: note['text'] for note in releases[0].get('releaseNotes', [])}
+        read_notes = {note['language']: note['text'] for note in release.get('releaseNotes', [])}
         if read_notes != expected_notes:
-            raise SystemExit('Google Play draft release notes differ from the approved notes')
-        bundles = play_api.request_json('GET', read_url + '/bundles', token=token).get('bundles', [])
-        bundle = next((entry for entry in bundles if str(entry.get('versionCode')) == version_code), {})
-        verify_play_bundle(bundle, version_code, sha256)
-        for language, expected in listings.items():
-            listing = play_api.request_json('GET', read_url + f'/listings/{language}', token=token)
-            if any(listing.get(key) != value for key, value in expected.items()):
-                raise SystemExit(f'Google Play listing text differs from the approved {language} listing')
+            raise SystemExit(f'Google Play {status} release notes differ from the approved notes')
+        verify_internal_bundle(token, read_url, version_code, sha256)
+        verify_listing_text(token, read_url, listings)
         if metadata_root:
             verify_listing_assets(token, read_url, metadata_root, details)
     finally:
         play_api.request_json('DELETE', read_url, token=token)
-    print(f'Verified committed Internal draft: versionCode {version_code}, AAB SHA-256 {sha256}, '
+    print(f'Verified committed Internal {status}: versionCode {version_code}, AAB SHA-256 {sha256}, '
           f'{len(expected_notes)} release note locale(s), {len(listings)} listing locale(s).')
+
+
+def approved_predecessor(environ, track, status, verify_draft) -> tuple | None:
+    update_mode = environ.get('PLAY_VERIFY_INTERNAL_UPDATE', 'false')
+    if update_mode not in ('true', 'false'):
+        raise SystemExit('Invalid verified Internal update mode')
+    previous_version = environ.get('PLAY_PREVIOUS_INTERNAL_VERSION_CODE', '')
+    previous_sha = environ.get('PLAY_PREVIOUS_INTERNAL_AAB_SHA256', '')
+    if update_mode == 'false':
+        if previous_version or previous_sha:
+            raise SystemExit('A previous AAB identity requires verified Internal update mode')
+        return None
+    new_version = environ.get('PLAY_VERSION_CODE', '')
+    candidate_sha = environ.get('EXPECTED_AAB_SHA256', '')
+    if (verify_draft or track != 'internal' or status != 'completed'
+            or not re.fullmatch('[1-9][0-9]{0,9}', previous_version)
+            or not re.fullmatch('[1-9][0-9]{0,9}', new_version)
+            or int(new_version) <= int(previous_version)
+            or not re.fullmatch('[a-f0-9]{64}', previous_sha)
+            or not re.fullmatch('[a-f0-9]{64}', candidate_sha)):
+        raise SystemExit('Verified Internal update requires completed status and approved previous and newer AAB identities')
+    return previous_version, previous_sha
+
+
+def update_listings(metadata_root: str, notes: list) -> dict:
+    root = pathlib.Path(metadata_root) / 'listings'
+    if not metadata_root or not root.is_dir():
+        raise SystemExit('Verified Internal update requires approved store listings')
+    locales = {path.name: path for path in root.iterdir() if path.is_dir()}
+    if set(locales) != {note['language'] for note in notes}:
+        raise SystemExit('Verified Internal update requires release notes for each approved listing locale')
+    listings = {}
+    for language, directory in locales.items():
+        listing = listing_text(directory)
+        if not listing or 'phoneScreenshots' not in dict(listing_image_sets(directory)):
+            raise SystemExit(f'Verified Internal update requires listing text and phone screenshots for {language}')
+        listings[play_api.quote(language)] = listing
+    return listings
+
+
+def discard_upload_edit(token: str, edit_url: str) -> None:
+    try:
+        play_api.request_json('DELETE', edit_url, token=token)
+    except (Exception, SystemExit):
+        print('Unable to discard the temporary upload edit.', file=sys.stderr)
 
 
 def main(argv, environ=os.environ) -> None:
@@ -294,6 +381,9 @@ def main(argv, environ=os.environ) -> None:
         raise SystemExit('Internal draft verification requires the internal track, draft status and approved version code')
     if verify_listing and (not verify_draft or not metadata_root or not (pathlib.Path(metadata_root) / 'listings').is_dir()):
         raise SystemExit('Verified initial listing requires Internal draft mode and store listing files')
+    predecessor = approved_predecessor(environ, track, status, verify_draft)
+    expected_listings = update_listings(metadata_root, notes) if predecessor else {}
+    guarded = verify_draft or predecessor is not None
     token = play_api.access_token(play_api.load_service(service_json))
     base = play_api.app_url(package_name)
     edit_id = play_api.quote(play_api.request_json('POST', base + '/edits', token=token)['id'])
@@ -301,8 +391,15 @@ def main(argv, environ=os.environ) -> None:
     edit_url = base + f'/edits/{edit_id}'
     track_url = edit_url + f'/tracks/{play_api.quote(track)}'
     try:
-        sha256 = hashlib.sha256(bundle).hexdigest() if verify_draft else ''
+        sha256 = hashlib.sha256(bundle).hexdigest() if guarded else ''
         reuse_bundle = verify_draft and has_existing_bundle(token, edit_url, environ['PLAY_VERSION_CODE'], sha256)
+        if predecessor:
+            previous_version, previous_sha = predecessor
+            internal_release(token, edit_url, previous_version, ('draft', 'completed'))
+            verify_internal_bundle(token, edit_url, previous_version, previous_sha)
+            details = listing_details(metadata_root)
+            verify_listing_text(token, edit_url, expected_listings)
+            verify_listing_assets(token, edit_url, metadata_root, details, before_screenshot_update=True)
         draft_plan = plan_draft_listings(token, edit_url, metadata_root) if verify_draft else None
         if reuse_bundle:
             version_code = environ['PLAY_VERSION_CODE']
@@ -312,32 +409,37 @@ def main(argv, environ=os.environ) -> None:
                                              token=token, data=bundle, content_type='application/octet-stream')
             version_code = str(uploaded['versionCode'])
             print(f'Uploaded bundle versionCode: {version_code}')
-            if verify_draft:
+            if guarded:
                 verify_play_bundle(uploaded, environ['PLAY_VERSION_CODE'], sha256)
-        listings = sync_listing_metadata(token, package_name, edit_id, metadata_root, draft_plan=draft_plan)
-        details = sync_app_details(token, package_name, edit_id, metadata_root) if not verify_draft or verify_listing else {}
-        if verify_listing:
+        listings = sync_listing_metadata(token, package_name, edit_id, metadata_root, draft_plan=draft_plan,
+                                         update_phone_screenshots=predecessor is not None)
+        if not predecessor:
+            details = sync_app_details(token, package_name, edit_id, metadata_root) if not verify_draft or verify_listing else {}
+        if verify_listing or predecessor:
             verify_listing_assets(token, edit_url, metadata_root, details)
+        if predecessor:
+            verify_listing_text(token, edit_url, expected_listings)
         release = track_release(version_code, status, rollout_fraction, notes)
         play_api.request_json('PUT', track_url, token=token, data={'track': track, 'releases': [release]})
-        if verify_draft:
+        if guarded:
             play_api.request_json('POST', edit_url + ':validate', token=token)
     except (Exception, SystemExit):
-        if verify_draft:
-            try:
-                play_api.request_json('DELETE', edit_url, token=token)
-            except (Exception, SystemExit) as cleanup_error:
-                print(f'Unable to discard the temporary upload edit: {cleanup_error}', file=sys.stderr)
+        if guarded:
+            discard_upload_edit(token, edit_url)
         raise
     commit_url = edit_url + ':commit'
-    if verify_draft:
-        # changesNotSentForReview applies to rejected apps. Play rejects it on an initial draft.
+    if guarded:
         commit_url += '?' + DRAFT_COMMIT_QUERY
-    play_api.request_json('POST', commit_url, token=token)
+    try:
+        play_api.request_json('POST', commit_url, token=token)
+    except (Exception, SystemExit):
+        if predecessor:
+            discard_upload_edit(token, edit_url)
+        raise
     print(f'Committed Google Play {track} release as {status}.')
-    if verify_draft:
-        verify_committed_draft(token, base, version_code, sha256, listings, notes,
-                               metadata_root if verify_listing else '', details)
+    if guarded:
+        verify_committed_internal_release(token, base, version_code, sha256, expected_listings if predecessor else listings,
+                                          notes, status, metadata_root if verify_listing or predecessor else '', details)
 
 
 if __name__ == '__main__':

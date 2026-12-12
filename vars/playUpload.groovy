@@ -10,6 +10,7 @@
 //                      the caller has already written that file
 //   metadataRoot       a src/main/play directory whose store listing goes into the same edit; empty sends none
 //   verifyInternalDraft   check initial app state in the upload edit and read back the Internal draft
+//   verifyInternalUpdate, previousInternalVersionCode, previousInternalAabSha256   guarded existing Internal release update
 //   listingDraft, planSha256, metadataRoot, packageName   listing operation for the specified existing Internal release
 // Every value is passed explicitly: a job's first build has no parameter environment variables.
 
@@ -39,6 +40,11 @@ def call(Map cfg) {
             error "playUpload: '${name}' is required"
         }
     }
+    if (cfg.verifyInternalUpdate == true &&
+            (!(cfg.previousInternalVersionCode ==~ /^[1-9][0-9]{0,9}$/) ||
+             !(cfg.previousInternalAabSha256 ==~ /^[a-f0-9]{64}$/))) {
+        error 'playUpload: verified Internal update requires a prior approved version code and AAB SHA-256'
+    }
     ['play_api.py', 'play_version_preflight.py', 'play_upload.py', 'release_notes.py'].each { name ->
         writeFile file: ".ci/play/${name}", text: libraryResource("play/${name}")
     }
@@ -55,7 +61,10 @@ def call(Map cfg) {
         "RELEASE_NOTES_DIR=${cfg.releaseNotesDir ?: ''}",
         "PLAY_METADATA_ROOT=${cfg.metadataRoot ?: ''}",
         'PLAY_VERIFY_INTERNAL_DRAFT=' + (cfg.verifyInternalDraft == true ? 'true' : 'false'),
-        'PLAY_VERIFY_INITIAL_LISTING=' + (cfg.verifyInitialListing == true ? 'true' : 'false')
+        'PLAY_VERIFY_INITIAL_LISTING=' + (cfg.verifyInitialListing == true ? 'true' : 'false'),
+        'PLAY_VERIFY_INTERNAL_UPDATE=' + (cfg.verifyInternalUpdate == true ? 'true' : 'false'),
+        "PLAY_PREVIOUS_INTERNAL_VERSION_CODE=${cfg.previousInternalVersionCode ?: ''}",
+        "PLAY_PREVIOUS_INTERNAL_AAB_SHA256=${cfg.previousInternalAabSha256 ?: ''}"
     ]) {
         if (cfg.releaseNotesDir) {
             sh '''#!/bin/bash
