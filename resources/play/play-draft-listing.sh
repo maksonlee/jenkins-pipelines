@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 : "${PLAY_SERVICE_JSON_B64:?ERROR: PLAY_SERVICE_JSON_B64 is empty or unset}"
-play_json=$(mktemp "$PWD/play-service.XXXXXX")
+play_json=$(mktemp /dev/shm/play-service.XXXXXX) # tmpfs, never the workspace disk
 trap 'rm -f -- "$play_json"' EXIT
 printf %s "${PLAY_SERVICE_JSON_B64}" | sed 's/^data:[^,]*,//' | tr -d '\r\n ' | base64 -d > "$play_json"
 unset PLAY_SERVICE_JSON_B64
