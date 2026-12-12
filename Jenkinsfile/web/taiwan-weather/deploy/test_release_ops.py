@@ -78,6 +78,9 @@ class LiveFeedTest(unittest.TestCase):
         self.alerts = {**self.base, "items": []}
         self.counties = ["63000", "64000", "09020", *(f"{index:05d}" for index in range(19))]
         self.codes = ["63000050", "64000010", "09020010", *(f"{index:08d}" for index in range(365))]
+        self.observations = {county: {**self.base, "countyCode": county,
+                                      "stations": [{"id": f"C0{county}", "observedAt": now}]}
+                             for county in self.counties}
         self.forecast = {**self.base, "coverage": "nationwide", "towns": [{"code": code} for code in self.codes],
                          "countyFiles": {county: f"observations/{county}.json" for county in self.counties}}
         self.hidden_status = 404
@@ -90,7 +93,7 @@ class LiveFeedTest(unittest.TestCase):
         elif path == "/v1/alerts.json":
             data = self.alerts
         elif path.startswith("/v1/observations/"):
-            data = {**self.base, "countyCode": path.rsplit("/", 1)[-1][:-5], "stations": [{}]}
+            data = self.observations[path.rsplit("/", 1)[-1].removesuffix(".json")]
         elif path.startswith("/v1/towns/"):
             data = {**self.base, "town": {"code": path.split("/")[3]}, "periods": [{}]}
         else:
@@ -127,79 +130,107 @@ class LiveFeedTest(unittest.TestCase):
     def test_active_upgrade_refreshes_stale_alerts_before_health_checks(self):
         cases = (("ok", True, True), ("ok", False, True), ("stale", False, True),
                  ("stale", False, False), ("stale", False, None))
-        for status, fresh, synchronized in cases:
-            with self.subTest(status=status, fresh=fresh, synchronized=synchronized), tempfile.TemporaryDirectory() as work:
-                directory = Path(work)
-                bundle = directory / "bundle"
-                bundle.mkdir()
-                (bundle / ops.BINARY).write_bytes(b"new publisher")
-                installed = directory / ops.BINARY
-                installed.write_bytes(b"old publisher")
-                certificate = directory / "live" / ops.HOST / "fullchain.pem"
-                certificate.parent.mkdir(parents=True)
-                certificate.touch()
-                self.alerts["status"] = status
-                last_success = self.base["lastSuccessAt"] if fresh else "2020-01-01T00:00:00+00:00"
-                self.alerts["lastSuccessAt"] = last_success
+        for status, recent, synchronized in cases:
+            with self.subTest(status=status, recent=recent, synchronized=synchronized):
+                self.assert_active_refresh(self.alerts, ops.ALERT_COLLECTOR, "alerts", status, recent, synchronized)
 
-                def system(*args, **_kwargs):
-                    if args == ("systemctl", "start", ops.ALERT_COLLECTOR):
-                        self.assertEqual(installed.read_bytes(), b"new publisher")
-                        if not synchronized:
-                            raise ValueError("Warning synchronization failed")
-                        self.alerts = {**self.base, "items": []}
-                    return "inactive" if args[:2] == ("systemctl", "is-active") else ""
+    def test_active_upgrade_refreshes_any_stale_observation_county_before_health_checks(self):
+        cases = (("ok", True, True), ("ok", False, True), ("stale", True, True),
+                 ("stale", False, False), ("stale", False, None))
+        # The final county is outside the origin/public sample used for readiness.
+        report = self.observations[self.counties[-1]]
+        for status, recent, synchronized in cases:
+            with self.subTest(status=status, recent=recent, synchronized=synchronized):
+                self.assert_active_refresh(report, ops.OBSERVATION_COLLECTOR, "observations",
+                                           status, recent, synchronized)
 
-                def publish_file(path, data, _mode):
-                    staged = path.with_name(f".{path.name}-fixture")
-                    staged.write_bytes(data)
-                    staged.replace(path)
+    def assert_active_refresh(self, report, collector, name, status, recent, synchronized):
+        report["status"] = status
+        report["lastSuccessAt"] = self.base["lastSuccessAt"] if recent else "2020-01-01T00:00:00+00:00"
+        collector_names = {ops.ALERT_COLLECTOR: "wait_for_alert_retry",
+                           ops.OBSERVATION_COLLECTOR: "wait_for_observation_retry"}
+        other = next(unit for unit in collector_names if unit != collector)
+        refresh = call("systemctl", "start", collector, timeout=920)
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            bundle = directory / "bundle"
+            bundle.mkdir()
+            (bundle / ops.BINARY).write_bytes(b"new publisher")
+            installed = directory / ops.BINARY
+            installed.write_bytes(b"old publisher")
+            certificate = directory / "live" / ops.HOST / "fullchain.pem"
+            certificate.parent.mkdir(parents=True)
+            certificate.touch()
 
-                def check_deadline():
-                    self.assertEqual(installed.read_bytes(), b"old publisher")
-                    if synchronized is None:
-                        raise ValueError("Warning retry deadline is outside the wait window")
+            def system(*args, **_kwargs):
+                if args == ("systemctl", "start", collector):
+                    self.assertEqual(installed.read_bytes(), b"new publisher")
+                    if not synchronized:
+                        raise ValueError("Synchronization failed")
+                    report.update(self.base)
+                return "inactive" if args[:2] == ("systemctl", "is-active") else ""
 
-                candidate = {"binarySha256": ops.digest(bundle / ops.BINARY)}
-                with (patch.multiple(ops, INSTALL=installed, CERTBOT=directory, http_request=self.request,
-                                     origin_request=self.request),
-                      patch.object(ops, "verified_local_account"), patch.object(ops, "nginx_ready"),
-                      patch.object(ops, "metadata"), patch.object(ops, "checked_directory"),
-                      patch.object(ops, "verify_units"),
-                      patch.object(ops, "install_units"), patch.object(ops, "configure_nginx"),
-                      patch.object(ops, "origin_certificate", return_value="cert"),
-                      patch.object(ops, "publish_file", side_effect=publish_file),
-                      patch.object(ops, "wait_for_alert_retry", side_effect=check_deadline) as wait,
-                      patch.object(ops, "wait_for_public") as public,
-                      patch.object(ops, "systemd_state", return_value=(True, True)),
-                      patch.object(ops, "run", side_effect=system) as commands):
-                    if synchronized:
-                        result = ops.install_release(bundle, candidate, "activate-production", None)
-                        self.assertEqual(result["weather"]["activeAlerts"], 0)
-                        self.assertEqual(installed.read_bytes(), b"new publisher")
-                        public.assert_called_once()
-                    else:
-                        message = "outside the wait window" if synchronized is None else "Warning synchronization failed"
-                        with self.assertRaisesRegex(ValueError, message):
-                            ops.install_release(bundle, candidate, "activate-production", None)
-                        self.assertEqual(installed.read_bytes(), b"old publisher")
-                        self.assertTrue(all(call("systemctl", "start", timer) in commands.mock_calls
-                                            for timer in ops.TIMERS))
-                        public.assert_not_called()
+            def publish_file(path, data, _mode):
+                staged = path.with_name(f".{path.name}-fixture")
+                staged.write_bytes(data)
+                staged.replace(path)
 
-                refresh = call("systemctl", "start", ops.ALERT_COLLECTOR, timeout=920)
-                if fresh:
-                    wait.assert_not_called()
-                    self.assertNotIn(refresh, commands.mock_calls)
-                elif synchronized is None:
-                    wait.assert_called_once_with()
-                    self.assertNotIn(refresh, commands.mock_calls)
-                    self.assertFalse(any(entry.args[-1] == ops.WEB for entry in commands.mock_calls))
+            def check_deadline():
+                self.assertEqual(installed.read_bytes(), b"old publisher")
+                if synchronized is None:
+                    raise ValueError("Retry deadline is outside the wait window")
+
+            candidate = {"binarySha256": ops.digest(bundle / ops.BINARY)}
+            with (patch.multiple(ops, INSTALL=installed, CERTBOT=directory, http_request=self.request,
+                                 origin_request=self.request),
+                  patch.object(ops, "verified_local_account"), patch.object(ops, "nginx_ready"),
+                  patch.object(ops, "metadata"), patch.object(ops, "checked_directory"),
+                  patch.object(ops, "verify_units"), patch.object(ops, "install_units") as install,
+                  patch.object(ops, "configure_nginx"),
+                  patch.object(ops, "origin_certificate", return_value="cert"),
+                  patch.object(ops, "publish_file", side_effect=publish_file),
+                  patch.object(ops, collector_names[collector], side_effect=check_deadline) as wait,
+                  patch.object(ops, collector_names[other]) as other_wait,
+                  patch.object(ops, "check_feed", wraps=ops.check_feed) as health,
+                  patch.object(ops, "retry", side_effect=lambda check: check()),
+                  patch.object(ops, "wait_for_public") as public,
+                  patch.object(ops, "systemd_state", return_value=(True, True)),
+                  patch.object(ops, "run", side_effect=system) as commands):
+                if synchronized:
+                    result = ops.install_release(bundle, candidate, "activate-production", None)
+                    self.assertEqual(result["weather"]["activeAlerts"], 0)
+                    self.assertEqual(result["weather"]["observationCountiesChecked"], 22)
+                    self.assertEqual(installed.read_bytes(), b"new publisher")
+                    health.assert_any_call(self.request, all_counties=True)
+                    public.assert_called_once()
                 else:
-                    wait.assert_called_once_with()
-                    self.assertEqual(commands.mock_calls.count(refresh), 1)
-                    alert_timer_stop = commands.mock_calls.index(call("systemctl", "stop", "taiwan-weather-alerts.timer"))
-                    self.assertLess(alert_timer_stop, commands.mock_calls.index(refresh))
+                    message = "outside the wait window" if synchronized is None else "Synchronization failed"
+                    with self.assertRaisesRegex(ValueError, message):
+                        ops.install_release(bundle, candidate, "activate-production", None)
+                    self.assertEqual(installed.read_bytes(), b"old publisher")
+                    for timer in ops.TIMERS:
+                        self.assertIn(call("systemctl", "start", timer), commands.mock_calls)
+                    public.assert_not_called()
+                    health.assert_not_called()
+
+            other_wait.assert_not_called()
+            self.assertNotIn(call("systemctl", "start", other, timeout=920), commands.mock_calls)
+            if status == "ok" and recent:
+                wait.assert_not_called()
+                self.assertNotIn(refresh, commands.mock_calls)
+            elif synchronized is None:
+                wait.assert_called_once_with()
+                install.assert_not_called()
+                self.assertNotIn(refresh, commands.mock_calls)
+                self.assertFalse(any(entry.args[-1] == ops.WEB for entry in commands.mock_calls))
+            else:
+                wait.assert_called_once_with()
+                self.assertEqual(commands.mock_calls.count(refresh), 1)
+                stop = call("systemctl", "stop", f"taiwan-weather-{name}.timer")
+                self.assertLess(commands.mock_calls.index(stop), commands.mock_calls.index(refresh))
+                if synchronized:
+                    restart = call("systemctl", "restart", ops.WEB)
+                    self.assertLess(commands.mock_calls.index(refresh), commands.mock_calls.index(restart))
 
 
 class WarningRetryTests(unittest.TestCase):
@@ -221,6 +252,29 @@ class WarningRetryTests(unittest.TestCase):
                     sleep.assert_not_called()
                 self.assertEqual(command.call_args.args[:7],
                                  ("runuser", "-u", ops.ACCOUNT, "--", "/usr/bin/python3", "-I", "-c"))
+
+
+class ObservationRetryTests(unittest.TestCase):
+    def test_observation_backoff_wait_is_bounded(self):
+        now = datetime.now(timezone.utc)
+        self.assertEqual(ops.OBSERVATION_RETRY_WAIT_SECONDS, 60)
+        for seconds in (-1, 15, 60, 61):
+            deadline = (now + timedelta(seconds=seconds)).isoformat()
+            with (self.subTest(seconds=seconds), patch.object(ops, "run", return_value=deadline) as command,
+                  patch.object(ops.time, "sleep") as sleep, patch.object(ops, "datetime", wraps=datetime) as clock):
+                clock.now.return_value = now
+                if seconds <= 60:
+                    ops.wait_for_observation_retry()
+                else:
+                    with self.assertRaisesRegex(ValueError, "Observation collector is backed off until"):
+                        ops.wait_for_observation_retry()
+                if 0 < seconds <= 60:
+                    sleep.assert_called_once_with(seconds)
+                else:
+                    sleep.assert_not_called()
+                self.assertEqual(command.call_args.args[:7],
+                                 ("runuser", "-u", ops.ACCOUNT, "--", "/usr/bin/python3", "-I", "-c"))
+                self.assertIn("O-A0001-001", " ".join(command.call_args.args[7:]))
 
 
 class TimerTests(unittest.TestCase):

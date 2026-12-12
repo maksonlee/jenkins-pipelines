@@ -46,8 +46,10 @@ MODES = ("verify-only", "stage-only", "commission-origin", "activate-production"
 PUBLIC_MODES = ("stage-only", "activate-production", "publish-privacy")
 WEB = "taiwan-weather-feed.service"
 ALERT_COLLECTOR = "taiwan-weather-sync@alerts.service"
-COLLECTORS = ("taiwan-weather-sync@forecasts.service", "taiwan-weather-sync@observations.service", ALERT_COLLECTOR)
+OBSERVATION_COLLECTOR = "taiwan-weather-sync@observations.service"
+COLLECTORS = ("taiwan-weather-sync@forecasts.service", OBSERVATION_COLLECTOR, ALERT_COLLECTOR)
 ALERT_RETRY_WAIT_SECONDS = 60
+OBSERVATION_RETRY_WAIT_SECONDS = 60
 TIMERS = tuple(f"taiwan-weather-{name}.timer" for name in ("forecasts", "observations", "alerts", "history"))
 SERVICES = (WEB, *TIMERS)
 
@@ -300,13 +302,18 @@ def http_request(path, method="GET", headers=None, *, address="127.0.0.1", tls=F
         connection.close()
 
 
-def document(request, path, validity):
+def live_document(request, path):
     status, headers, payload = request(path)
     require(status == 200 and headers.get_content_type() == "application/json", f"Invalid HTTP response for {path}")
     parsed = json.loads(payload)
-    require(isinstance(parsed, dict) and parsed.get("schemaVersion") == 1 and
-            parsed.get("mode") == "live" and parsed.get("status") == "ok",
+    require(isinstance(parsed, dict) and parsed.get("schemaVersion") == 1 and parsed.get("mode") == "live",
             f"Invalid live weather data for {path}")
+    return parsed
+
+
+def document(request, path, validity):
+    parsed = live_document(request, path)
+    require(parsed.get("status") == "ok", f"Invalid live weather data for {path}")
     try:
         checked = datetime.fromisoformat(parsed.get("lastSuccessAt", ""))
         age = datetime.now(timezone.utc) - checked
@@ -322,18 +329,31 @@ def check_alerts(request):
     return alerts
 
 
-def check_feed(request, *, all_counties):
-    catalog = document(request, "/v1/catalog.json", timedelta(hours=8))
-    towns = {town["code"] for town in catalog["towns"]}
-    counties = catalog["countyFiles"]
-    require(len(catalog["towns"]) == len(towns) == 368 and len(counties) == 22 and
-            catalog["coverage"] == "nationwide", "Weather catalog lacks national coverage")
-    codes = tuple(counties) if all_counties else ("63000", "64000", "09020")
+def observation_counties(catalog):
+    counties = catalog.get("countyFiles")
+    require(isinstance(counties, dict) and len(counties) == 22, "Weather catalog lacks national coverage")
+    return tuple(counties)
+
+
+def check_observations(request, codes):
     stations = 0
     for code in codes:
         report = document(request, f"/v1/observations/{code}.json", timedelta(hours=2))
-        require(report["countyCode"] == code and report["stations"], f"Missing station coverage for county {code}")
-        stations += len(report["stations"])
+        rows = report.get("stations")
+        require(report.get("countyCode") == code and isinstance(rows, list) and rows,
+                f"Missing station coverage for county {code}")
+        stations += len(rows)
+    return stations
+
+
+def check_feed(request, *, all_counties):
+    catalog = document(request, "/v1/catalog.json", timedelta(hours=8))
+    towns = {town["code"] for town in catalog["towns"]}
+    counties = observation_counties(catalog)
+    require(len(catalog["towns"]) == len(towns) == 368 and catalog["coverage"] == "nationwide",
+            "Weather catalog lacks national coverage")
+    codes = counties if all_counties else ("63000", "64000", "09020")
+    stations = check_observations(request, codes)
     for town in ("63000050", "64000010", "09020010"):
         for horizon in ("short", "week"):
             forecast = document(request, f"/v1/towns/{town}/{horizon}.json", timedelta(hours=8))
@@ -459,26 +479,32 @@ def prepare_collectors(original, jobs):
                 paused.append(timer)
         require(not any(run("systemctl", "is-active", unit, allowed=(0, 3, 4)) in ("active", "activating", "deactivating")
                         for unit in jobs), "A weather collector is running; retry after it finishes")
-        refresh_alerts = original[WEB][1] and alerts_are_stale()
-        if refresh_alerts:
-            wait_for_alert_retry()
-        return refresh_alerts
-    except (ValueError, OSError, http.client.HTTPException, subprocess.SubprocessError):
+        if not original[WEB][1]:
+            return COLLECTORS
+        refresh = []
+        for unit, stale, wait in ((OBSERVATION_COLLECTOR, observations_are_stale, wait_for_observation_retry),
+                                  (ALERT_COLLECTOR, alerts_are_stale, wait_for_alert_retry)):
+            if stale():
+                wait()
+                refresh.append(unit)
+        return refresh
+    except (ValueError, OSError, KeyError, TypeError, http.client.HTTPException, subprocess.SubprocessError):
         for timer in paused:
             run("systemctl", "start", timer)
         raise
 
 
-def wait_for_alert_retry():
+def wait_for_collector_retry(datasets, label, limit):
     # The state files belong to the collector. Read them with its permissions and
     # return only the latest retry time to the origin helper.
     deadline = run("runuser", "-u", ACCOUNT, "--", "/usr/bin/python3", "-I", "-c", """
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import sys
 
 deadline = datetime.now(timezone.utc)
-for dataset in ("W-C0033-001", "W-C0033-002"):
+for dataset in sys.argv[1:]:
     path = Path("/var/lib/taiwan-weather/resources") / (dataset + ".json")
     try:
         with path.open("rb") as source:
@@ -487,16 +513,33 @@ for dataset in ("W-C0033-001", "W-C0033-002"):
     except FileNotFoundError:
         continue
     if len(raw) > size_limit:
-        raise ValueError("Warning collector state exceeded the size limit")
+        raise ValueError("Weather collector state exceeded the size limit")
     retry_at = json.loads(raw).get("attemptAfter")
     if retry_at is not None:
         deadline = max(deadline, datetime.fromisoformat(retry_at))
 print(deadline.isoformat())
-""", timeout=10)
+""", *datasets, timeout=10)
     seconds = (datetime.fromisoformat(deadline) - datetime.now(timezone.utc)).total_seconds()
-    require(seconds <= ALERT_RETRY_WAIT_SECONDS, f"Warning collector is backed off until {deadline}")
+    require(seconds <= limit, f"{label} collector is backed off until {deadline}")
     if seconds > 0:
         time.sleep(seconds)
+
+
+def wait_for_observation_retry():
+    wait_for_collector_retry(("O-A0001-001",), "Observation", OBSERVATION_RETRY_WAIT_SECONDS)
+
+
+def wait_for_alert_retry():
+    wait_for_collector_retry(("W-C0033-001", "W-C0033-002"), "Warning", ALERT_RETRY_WAIT_SECONDS)
+
+
+def observations_are_stale():
+    try:
+        catalog = live_document(http_request, "/v1/catalog.json")
+        check_observations(http_request, observation_counties(catalog))
+        return False
+    except ValueError:
+        return True
 
 
 def alerts_are_stale():
@@ -632,17 +675,14 @@ def install_release(bundle, candidate, mode, stream):
         previous = Path(recovery) / "binary" if verified_release else None
         if previous is not None:
             os.link(INSTALL, previous)
-        refresh_alerts = prepare_collectors(original, jobs)
+        refresh = prepare_collectors(original, jobs)
         try:
             install_units(bundle, created)
             publish_file(INSTALL, (bundle / BINARY).read_bytes(), 0o755)
             require(digest(INSTALL) == candidate["binarySha256"], "Installed executable differs from the reviewed binary")
             verify_units()
-            if not original[WEB][1]:
-                for unit in COLLECTORS:
-                    run("systemctl", "start", unit, timeout=920)
-            elif refresh_alerts:
-                run("systemctl", "start", ALERT_COLLECTOR, timeout=920)
+            for unit in refresh:
+                run("systemctl", "start", unit, timeout=920)
             run("systemctl", "restart", WEB)
             weather = retry(lambda: check_feed(http_request, all_counties=True))
             nginx_changes = True

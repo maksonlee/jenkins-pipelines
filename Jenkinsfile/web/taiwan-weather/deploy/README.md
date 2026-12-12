@@ -35,11 +35,12 @@ have zero active alerts. The HTTPS check also checks gzip, HEAD, cache revalidat
 route visibility. The history timer starts bounded CODiS batches to build station coverage over
 time. Existing archived months stay in the feed directory across deployments.
 
-On an active origin, the deploy helper checks warning freshness after pausing the collector timers.
-If the warning feed fails that check, the helper waits up to one minute for the collector's retry
-deadline, then installs the reviewed executable and runs the existing warning collector once before
-the acceptance checks. A longer deadline leaves the running feed in place, resumes the timers and
-reports the time to retry. A failed refresh rolls the deployment back.
+On an active origin, the deploy helper checks observations for all 22 counties and checks warning
+freshness after pausing the collector timers. For each stale source it waits up to one minute for
+the collector's retry deadline. It then installs and verifies the reviewed executable and runs
+each needed collector once before the acceptance checks. A longer deadline leaves the running
+feed in place, resumes the timers and reports the time to retry. A failed refresh rolls the
+deployment back.
 
 ## Publish the Android privacy policy
 
