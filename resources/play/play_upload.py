@@ -285,10 +285,41 @@ def internal_release(token: str, edit_url: str, version_code: str, statuses: tup
             or releases[0].get('status') not in statuses
             or list(map(str, releases[0].get('versionCodes', []))) != [version_code]):
         raise SystemExit('Google Play did not show the approved version and status as the sole Internal release')
-    tracks = play_api.request_json('GET', edit_url + '/tracks', token=token).get('tracks', [])
-    if any(track.get('track') != 'internal' and track.get('releases') for track in tracks):
-        raise SystemExit('Google Play found a release outside the Internal track')
     return releases[0]
+
+
+def canonical_release(release: dict) -> str:
+    normalized = dict(release)
+    for key in ('versionCodes', 'releaseNotes'):
+        if key in normalized:
+            normalized[key] = sorted(normalized[key], key=lambda item: json.dumps(item, sort_keys=True))
+    targeting = normalized.get('countryTargeting')
+    if targeting and 'countries' in targeting:
+        normalized['countryTargeting'] = {**targeting, 'countries': sorted(targeting['countries'])}
+    return json.dumps(normalized, sort_keys=True)
+
+
+def other_track_snapshot(token: str, edit_url: str) -> tuple:
+    # Track and release arrays are not ordered by the API. Keep only in-memory digests of release-bearing tracks.
+    tracks = play_api.request_json('GET', edit_url + '/tracks', token=token).get('tracks', [])
+    snapshots = []
+    for track in tracks:
+        if track.get('track') == 'internal' or not track.get('releases'):
+            continue
+        normalized = {**track, 'releases': sorted(canonical_release(release) for release in track['releases'])}
+        snapshots.append(hashlib.sha256(json.dumps(normalized, sort_keys=True).encode('utf-8')).hexdigest())
+    return tuple(sorted(snapshots))
+
+
+def verify_other_tracks(token: str, edit_url: str, expected: tuple | None, stage: str) -> None:
+    actual = other_track_snapshot(token, edit_url)
+    if expected is None:
+        if actual:
+            raise SystemExit('Google Play found a release outside the Internal track')
+    elif actual != expected:
+        raise SystemExit(f'Google Play releases outside Internal changed {stage}')
+    else:
+        print(f'Confirmed {len(expected)} non-Internal release-bearing track(s) unchanged {stage}.')
 
 
 def verify_internal_bundle(token: str, edit_url: str, version_code: str, sha256: str) -> None:
@@ -305,11 +336,12 @@ def verify_listing_text(token: str, edit_url: str, listings: dict) -> None:
 
 
 def verify_committed_internal_release(token: str, base: str, version_code: str, sha256: str, listings: dict, notes: list,
-                                      status: str, metadata_root='', details=None) -> None:
+                                      status: str, metadata_root='', details=None, other_tracks: tuple | None = None) -> None:
     read_edit = play_api.request_json('POST', base + '/edits', token=token)
     read_url = base + '/edits/' + play_api.quote(read_edit['id'])
     try:
         release = internal_release(token, read_url, version_code, (status,))
+        verify_other_tracks(token, read_url, other_tracks, 'during readback')
         expected_notes = {note['language']: note['text'] for note in notes}
         read_notes = {note['language']: note['text'] for note in release.get('releaseNotes', [])}
         if read_notes != expected_notes:
@@ -390,12 +422,14 @@ def main(argv, environ=os.environ) -> None:
     print(f'Created Google Play edit: {edit_id}')
     edit_url = base + f'/edits/{edit_id}'
     track_url = edit_url + f'/tracks/{play_api.quote(track)}'
+    other_tracks = None
     try:
         sha256 = hashlib.sha256(bundle).hexdigest() if guarded else ''
         reuse_bundle = verify_draft and has_existing_bundle(token, edit_url, environ['PLAY_VERSION_CODE'], sha256)
         if predecessor:
             previous_version, previous_sha = predecessor
             internal_release(token, edit_url, previous_version, ('draft', 'completed'))
+            other_tracks = other_track_snapshot(token, edit_url)
             verify_internal_bundle(token, edit_url, previous_version, previous_sha)
             details = listing_details(metadata_root)
             verify_listing_text(token, edit_url, expected_listings)
@@ -423,6 +457,8 @@ def main(argv, environ=os.environ) -> None:
         play_api.request_json('PUT', track_url, token=token, data={'track': track, 'releases': [release]})
         if guarded:
             play_api.request_json('POST', edit_url + ':validate', token=token)
+        if predecessor:
+            verify_other_tracks(token, edit_url, other_tracks, 'before commit')
     except (Exception, SystemExit):
         if guarded:
             discard_upload_edit(token, edit_url)
@@ -439,7 +475,8 @@ def main(argv, environ=os.environ) -> None:
     print(f'Committed Google Play {track} release as {status}.')
     if guarded:
         verify_committed_internal_release(token, base, version_code, sha256, expected_listings if predecessor else listings,
-                                          notes, status, metadata_root if verify_listing or predecessor else '', details)
+                                          notes, status, metadata_root if verify_listing or predecessor else '',
+                                          details, other_tracks)
 
 
 if __name__ == '__main__':

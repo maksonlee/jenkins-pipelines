@@ -1,5 +1,6 @@
 """Offline coverage for replacing a verified Internal release without changing listing text."""
 
+from copy import deepcopy
 import hashlib
 import io
 import json
@@ -30,7 +31,13 @@ class FakeInternalUpdate:
         self.calls = []
         self.edit_ids = iter(("upload-edit", "read-edit"))
         self.staged = None
-        self.other_track = False
+        self.validated = False
+        self.other_tracks = [
+            {"track": "production", "releases": [{"versionCodes": ["1"], "status": "draft",
+                                                  "releaseNotes": [{"language": "en-US", "text": "Draft notes"}]}]},
+            {"track": "beta", "releases": [{"versionCodes": ["1"], "status": "inProgress", "userFraction": 0.5}]},
+        ]
+        self.changed_other_tracks_in = None
         self.reject_commit = False
         self.bad_readback = False
 
@@ -45,6 +52,7 @@ class FakeInternalUpdate:
             self.current = self.staged
             return {}
         if (method, target) == ("POST", "APP/edits/upload-edit:validate"):
+            self.validated = True
             return {}
         if method == "DELETE" and target in ("APP/edits/upload-edit", "APP/edits/read-edit"):
             return {}
@@ -55,9 +63,12 @@ class FakeInternalUpdate:
                 return {**self.current, "releases": [{**self.current["releases"][0], "releaseNotes": []}]}
             return self.current
         if (method, resource) == ("GET", "tracks"):
-            tracks = [self.current]
-            if self.other_track:
-                tracks.append({"track": "production", "releases": [{"versionCodes": ["1"], "status": "completed"}]})
+            other_tracks = deepcopy(self.other_tracks)
+            if self.validated and edit_id == self.changed_other_tracks_in:
+                other_tracks[0]["releases"][0]["status"] = "completed"
+            tracks = [self.staged or self.current, *other_tracks]
+            if self.validated:
+                tracks.reverse()
             return {"tracks": tracks}
         if (method, resource) == ("PUT", "tracks/internal"):
             self.staged = data
@@ -139,10 +150,11 @@ class VerifiedInternalUpdateTest(unittest.TestCase):
               mock.patch("sys.stdout", new_callable=io.StringIO)):
             upload.main(["unused", str(self.bundle), PACKAGE, track, status, "", str(self.notes)], environment)
 
-    def test_replaces_verified_draft_or_completed_internal_release(self):
+    def test_replaces_verified_internal_release_and_preserves_populated_tracks(self):
         for status in ("draft", "completed"):
             with self.subTest(previous_status=status):
                 fake = self.fake(status)
+                other_tracks = deepcopy(fake.other_tracks)
                 self.run_upload(fake)
                 self.assertEqual(fake.current, {"track": "internal", "releases": [{
                     "versionCodes": ["2"], "status": "completed",
@@ -151,6 +163,7 @@ class VerifiedInternalUpdateTest(unittest.TestCase):
                 self.assertEqual(fake.bundles, [{"versionCode": 1, "sha256": PREVIOUS_SHA},
                                                 {"versionCode": 2, "sha256": NEXT_SHA}])
                 self.assertEqual(fake.images, self.images)
+                self.assertEqual(fake.other_tracks, other_tracks)
                 writes = [(method, path) for method, path, _ in fake.calls if method != "GET"]
                 self.assertEqual(writes, [
                     ("POST", "APP/edits"),
@@ -168,20 +181,37 @@ class VerifiedInternalUpdateTest(unittest.TestCase):
                     for resource in ("tracks", "tracks/internal", "bundles", "details", "listings/en-US",
                                      "listings/zh-TW", "listings/en-US/icon", "listings/zh-TW/featureGraphic"):
                         self.assertIn(("GET", f"APP/edits/{edit}/{resource}", None), fake.calls)
+                self.assertEqual(fake.calls.count(("GET", "APP/edits/upload-edit/tracks", None)), 2)
 
-    def test_rejects_wrong_previous_sha_and_other_track_before_upload(self):
-        for wrong_sha in (True, False):
-            with self.subTest(wrong_previous_sha=wrong_sha):
-                fake = self.fake()
-                if wrong_sha:
-                    fake.bundles[0]["sha256"] = "0" * 64
-                else:
-                    fake.other_track = True
-                message = "SHA-256 differs" if wrong_sha else "outside the Internal track"
-                with self.assertRaisesRegex(SystemExit, message):
-                    self.run_upload(fake)
-                self.assertEqual([(method, path) for method, path, _ in fake.calls if method != "GET"],
-                                 [("POST", "APP/edits"), ("DELETE", "APP/edits/upload-edit")])
+    def test_rejects_wrong_previous_sha_before_upload(self):
+        fake = self.fake()
+        fake.bundles[0]["sha256"] = "0" * 64
+        with self.assertRaisesRegex(SystemExit, "SHA-256 differs"):
+            self.run_upload(fake)
+        self.assertEqual([(method, path) for method, path, _ in fake.calls if method != "GET"],
+                         [("POST", "APP/edits"), ("DELETE", "APP/edits/upload-edit")])
+
+    def test_track_drift_before_commit_discards_upload_edit(self):
+        fake = self.fake()
+        fake.changed_other_tracks_in = "upload-edit"
+        with self.assertRaisesRegex(SystemExit, "outside Internal changed before commit"):
+            self.run_upload(fake)
+        self.assertTrue(fake.validated)
+        self.assertEqual([path for _, path, _ in fake.calls if ":commit" in path], [])
+        self.assertEqual([path for method, path, _ in fake.calls if method == "PUT"],
+                         ["APP/edits/upload-edit/tracks/internal"])
+        self.assertEqual(fake.calls[-1], ("DELETE", "APP/edits/upload-edit", None))
+        self.assertEqual(fake.current["releases"][0]["versionCodes"], ["1"])
+
+    def test_track_drift_during_readback_is_reported_and_read_edit_is_discarded(self):
+        fake = self.fake()
+        fake.changed_other_tracks_in = "read-edit"
+        with self.assertRaisesRegex(SystemExit, "outside Internal changed during readback"):
+            self.run_upload(fake)
+        self.assertEqual([path for _, path, _ in fake.calls if ":commit" in path], [GUARDED_COMMIT])
+        self.assertEqual([path for method, path, _ in fake.calls if method == "PUT"],
+                         ["APP/edits/upload-edit/tracks/internal"])
+        self.assertEqual(fake.calls[-1], ("DELETE", "APP/edits/read-edit", None))
 
     def test_guarded_commit_failure_does_not_retry_without_guard(self):
         fake = self.fake()

@@ -172,17 +172,18 @@ set that differs from the approved files causes validation to stop without commi
 `verifyInternalUpdate: true` requires the Internal track, completed status for publication, the
 verified upload signer and store listing files. The approval asks for the preceding Internal
 version code and AAB SHA-256 from its verified Play receipt. The update checks that exact
-predecessor in the upload edit, allows its status to be `draft` or `completed`, and requires other
-tracks to have no releases. The signed candidate must have a new version code. The upload uses
+predecessor in the upload edit and allows its status to be `draft` or `completed`. The update writes
+only the Internal track. The signed candidate must have a new version code. The upload uses
 the Play files from the approved commit, checks the existing listing text, app details and other
 configured graphic sets, and replaces only the phone screenshot sets that differ. It includes the
 approved release notes for every listing locale.
 
-The Internal update validates the edit and uses `ERROR_IF_IN_REVIEW` when committing. A rejected
-commit stops the job. A successful edit may send other queued app changes for review. A fresh
-read edit checks the sole Internal release, its completed status, bundle hash, notes, listing and
-image hashes. Earlier bundles can remain in the bundle inventory. The readback does not establish
-the result of any Google review or delivery to a tester.
+The Internal update records the other tracks with releases when it opens the edit. It validates the
+edit and checks those tracks again before committing with `ERROR_IF_IN_REVIEW`. A change to another
+track or a rejected commit stops the job. A successful edit may send other queued app changes for
+review. A fresh read edit checks the other tracks again and verifies the sole Internal release, its
+completed status, bundle hash, notes, listing and image hashes. Earlier bundles can remain in the
+bundle inventory. The readback does not establish the result of any Google review or delivery to a tester.
 
 For Taiwan Weather, select `PLAY_TRACK=internal` and `PLAY_RELEASE_STATUS=completed` for an
 approved upload. If Jenkins still shows only the previous `draft` choice after changing the
