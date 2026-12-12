@@ -3,7 +3,8 @@
 // network access; the build, Clippy with warnings denied, and the tests (which start a real MariaDB and a Vault dev
 // server per test binary) run with `--locked --offline` in a container without network. The pinned MariaDB tarball
 // and Vault binary are kept on the agent and checked by SHA-256. The emulator and FCM tests are `#[ignore]` and stay
-// local.
+// local. Before the gate, the backup and certificate scripts' own tests run on the agent with stub tools
+// (veil-android plan phase 6j, OP-17).
 pipeline {
     agent { label 'ssh-agent-with-docker' }
 
@@ -33,6 +34,18 @@ pipeline {
 set -euo pipefail
 echo "veil-backend main: $(git rev-parse HEAD)"
 '''
+                }
+            }
+        }
+
+        stage('Script tests') {
+            steps {
+                dir('source') {
+                    sh """#!/bin/bash
+set -euo pipefail
+python3 -I -B -m unittest discover -s server/deploy/backup -p 'test_*.py'
+python3 -I -B -m unittest discover -s server/deploy/tls -p 'test_*.py'
+"""
                 }
             }
         }

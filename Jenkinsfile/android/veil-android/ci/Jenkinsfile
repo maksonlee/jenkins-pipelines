@@ -5,8 +5,9 @@
 // dependency verification and in-process Kotlin. The image adds the exact Rust toolchain the Gradle build requires,
 // with Clippy; `cargo fetch` fills the cargo cache first because the build itself compiles the native crate with
 // `--locked --offline`, and the Gradle gate only builds that crate, so its tests and Clippy run separately with the
-// commands the repository documents. No signing material and no Play credentials are read: the project signs
-// outside Gradle.
+// commands the repository documents. Before them, the release tools' own tests run on the agent with fakes for
+// bundletool and adb (veil-android plan phase 6j, OP-17). No signing material and no Play credentials are read: the
+// project signs outside Gradle.
 pipeline {
     agent { label 'ssh-agent-with-docker' }
 
@@ -37,6 +38,14 @@ set -euo pipefail
 echo "veil-android main: $(git rev-parse HEAD)"
 install -d /home/administrator/jenkins/android-cache/rust/veil-android/cargo
 '''
+                }
+            }
+        }
+
+        stage('Script tests') {
+            steps {
+                dir('source') {
+                    sh "python3 -I -B -m unittest discover -s scripts -p 'test_*.py'"
                 }
             }
         }
