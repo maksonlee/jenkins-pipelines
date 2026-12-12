@@ -3,9 +3,10 @@
 // Google Play closed-testing release for maksonlee/veil-android (com.maksonlee.veil).
 //
 // The project's release build is unsigned on purpose and takes its Play version code from the command line, so it
-// cannot use androidRelease. This job follows the repository's documented procedure: the release unit tests and
-// release lint, then the bundle, each in its own JVM, with strict dependency verification (Gradle downloads what its
-// cache lacks, and every artifact must match its recorded SHA-256); signing outside Gradle with the shared upload
+// cannot use androidRelease. This job follows the repository's documented procedure: the native crate's tests and
+// Clippy; the release unit tests and release lint, then the bundle, each in its own JVM, without the agent's shared
+// build cache, with strict dependency verification (Gradle downloads what its cache lacks, and every artifact must
+// match its recorded SHA-256); signing outside Gradle with the shared upload
 // key; proof that signing changed nothing but the signature files; the repository's own bundle inspection; and,
 // only with PUBLISH_TO_PLAY and after a manual approval, one Play edit with the bundle and the release notes.
 // Emulator flows and the phone check stay outside the job.
@@ -107,15 +108,20 @@ PY
                                     sh '''#!/bin/bash
 set -euo pipefail
 cargo fetch --locked --manifest-path native/message-crypto/Cargo.toml
+# veil-android plan phase 6j (OP-3): the known-answer vectors and the vodozemac tree hash, before anything is signed.
+cargo test --manifest-path native/message-crypto/Cargo.toml --workspace --locked --offline --jobs 1
+cargo clippy --manifest-path native/message-crypto/Cargo.toml --workspace --locked --offline --jobs 1 --all-targets \\
+  -- -D warnings
 '''
                                 }
-                                def common = ['--dependency-verification', 'strict',
+                                // Plan phase 6j (OP-2): the agent's Gradle home and its build cache are shared by every
+                                // project's CI, so the bundle that is signed builds without the cache.
+                                def common = ['--no-build-cache', '--dependency-verification', 'strict',
                                               '-Pkotlin.compiler.execution.strategy=in-process',
                                               "-PveilPlayVersionCode=${params.VERSION_CODE}"]
-                                // Separate JVMs, as the repository's release procedure requires. One unit test reads the
-                                // merged debug manifest, which a fresh workspace does not have yet.
+                                // Separate JVMs, as the repository's release procedure requires.
                                 [
-                                    [':app:processDebugMainManifest', [':app:testReleaseUnitTest', ':app:lintRelease']],
+                                    [':app:testReleaseUnitTest', [':app:lintRelease']],
                                     [':app:bundleRelease', []]
                                 ].each { step ->
                                     gradleRelease(step[0], [
@@ -187,7 +193,8 @@ python3 -I source/scripts/verify-play-internal.py --bundle "$SIGNED_AAB" --bundl
                 input message: "Upload ${env.PACKAGE} ${env.RELEASE_VERSION_NAME} (${params.VERSION_CODE}) from " +
                         "${env.RELEASE_COMMIT}, AAB SHA-256 ${env.RELEASE_AAB_SHA256}, signed by certificate SHA-256 " +
                         "${env.RELEASE_SIGNER_SHA256}, to Google Play ${params.PLAY_TRACK} as ${params.PLAY_RELEASE_STATUS}? " +
-                        'The emulator flows are not run by this job, and an upload replaces a release that is still in review.'
+                        "The native crate's tests and Clippy passed in this build; the emulator flows are not run by " +
+                        'this job, and an upload replaces a release that is still in review.'
             }
         }
 
