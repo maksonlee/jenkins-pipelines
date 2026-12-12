@@ -1,9 +1,9 @@
 @Library('jenkins-shared-lib') _
 
-// CI for maksonlee/readerplay main: the Node unit tests, then every browser script one at a time against the
-// repository's own local server. The container sits on an internal Docker network: it has no route to the internet,
-// but it has a network interface, without which Chromium reports itself offline and the pages never show their
-// "ready for offline use" state. The checkout is a full clone because the tests read earlier release commits. The optional seven-minute FreeCell deal check and the script that fetches an
+// CI for maksonlee/readerplay main: the Node unit tests, then the browser scripts, four at a time through the
+// repository's tests/run-browser-tests.cjs, each against its own local server. The container sits on an internal
+// Docker network: it has no route to the internet, but it has a network interface, without which Chromium reports
+// itself offline and the pages never show their "ready for offline use" state. The checkout is a full clone because the tests read earlier release commits. The optional seven-minute FreeCell deal check and the script that fetches an
 // external site are not run.
 pipeline {
     agent { label 'ssh-agent-with-docker' }
@@ -56,16 +56,12 @@ node --version
 echo '== Unit tests'
 node --test tests/*.test.cjs
 
-for script in tests/*-browser.cjs; do
-  # sudoku-reflow-browser.cjs first reproduces a layout overflow of an old release; that reproduction depends on
-  # the Chromium build and does not happen with this image's, so the script is left to local runs.
-  if [[ "$script" == tests/sudoku-reflow-browser.cjs ]]; then
-    echo "== $script (skipped: depends on the Chromium build)"
-    continue
-  fi
-  echo "== $script"
-  node "$script"
-done
+# Four at a time: the container has four CPUs, and the scripts mostly wait on their pages. Each script's output is
+# printed whole when it ends, and a failure lets the others finish before the stage fails.
+# sudoku-reflow-browser.cjs first reproduces a layout overflow of an old release; that reproduction depends on
+# the Chromium build and does not happen with this image's, so the script is left to local runs.
+echo '== Browser tests'
+node tests/run-browser-tests.cjs --jobs 4 --skip sudoku-reflow-browser.cjs
 '''
                     }
                     } finally {
