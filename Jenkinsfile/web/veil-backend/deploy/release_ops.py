@@ -3,12 +3,15 @@
 Locally (`package`) this records a cross-built binary's SHA-256, the newest glibc symbol version it needs and the
 migrations of its commit. On the origin it runs as root over SSH (`status`, `stage`, `activate`, `rollback`). A
 staged binary is only a file: it is never started, because the server applies its migrations when it starts.
-Activation takes a database backup, keeps the live binary, installs the staged one, restarts the service and
-checks its health on loopback; if the service does not become healthy the previous binary is put back.
+Activation installs only the binary whose full SHA-256 the approval showed. It takes a database backup, keeps the
+live binary and its record, installs the staged one, restarts the service and checks its health on loopback; if
+anything after the install fails, or the service does not become healthy, the previous binary and record are put
+back. A rollback restores the release that was live before, and changes nothing for a release that never went live.
 """
 
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -30,6 +33,8 @@ MAX_BINARY_BYTES = 100 * 1024 * 1024
 HEALTH_ATTEMPTS = 30
 # Staged releases kept besides the one that is live and the one just staged or activated.
 KEEP_RELEASES = 5
+# Seconds a systemctl command may take; the database backup is the longest.
+COMMAND_TIMEOUT = 300
 
 
 class ReleaseError(Exception):
@@ -76,8 +81,11 @@ def package(binary, commit, migrations, symbols_file, output):
     return candidate
 
 
-def run(command, **options):
-    result = subprocess.run(command, capture_output=True, text=True, **options)
+def run(command, timeout=COMMAND_TIMEOUT, **options):
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, **options)
+    except subprocess.TimeoutExpired:
+        raise ReleaseError(f'{command[0]} did not finish within {timeout} s') from None
     require(result.returncode == 0, f'{command[0]} failed: {(result.stderr or result.stdout).strip()[-300:]}')
     return result.stdout
 
@@ -86,7 +94,7 @@ def healthy():
     try:
         with urllib.request.urlopen(HEALTH_URL, timeout=3) as response:
             return response.status == 200
-    except OSError:
+    except (OSError, http.client.HTTPException, ValueError):
         return False
 
 
@@ -186,11 +194,16 @@ class Origin:
                 raise
             return {'state': 'staged', 'releaseId': identifier, **self.live(), 'pruned': self.prune(destination)}
 
-    def activate(self, identifier):
+    def activate(self, identifier, approved):
+        require(re.fullmatch(r'[0-9a-f]{64}', approved or '') is not None, 'Invalid approved SHA-256')
         with self.locked():
             directory, record = self.staged(identifier)
+            staged = directory / 'veil-server'
+            # The release ID names 12 hex digits of the SHA-256; the approval showed all 64.
+            require(record.get('binarySha256') == approved and file_digest(staged) == approved,
+                    'The staged binary is not the approved one')
             before = self.live()
-            if before['liveSha256'] == record['binarySha256']:
+            if before['liveSha256'] == approved:
                 return {'state': 'unchanged', 'releaseId': identifier}
             require(self.health(), 'The live server is not healthy; not deploying over an unknown problem')
             self.run(['systemctl', 'start', BACKUP_UNIT])
@@ -198,32 +211,53 @@ class Origin:
             shutil.copyfile(self.binary, previous)
             require(file_digest(previous) == before['liveSha256'], 'The copy of the live binary is incomplete')
             previous_record = self.record.read_bytes() if self.record.is_file() else None
-            self.install(directory / 'veil-server')
-            self.record.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
-            if self.restart_and_wait():
+            kept_record = directory / 'previous-current.json'   # what a rollback restores
+            if previous_record is None:
+                kept_record.unlink(missing_ok=True)
+            else:
+                kept_record.write_bytes(previous_record)
+            try:
+                self.install(staged)
+                require(file_digest(self.binary) == approved, 'The installed binary is not the approved one')
+                self.record.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
+                problem = None if self.restart_and_wait() else 'The new binary did not become healthy'
+            except Exception as error:   # whatever stops the switch, the previous binary goes back
+                problem = f'Switching to the new binary failed: {error}'
+            if problem is None:
                 return {'state': 'activated', 'releaseId': identifier, 'previousSha256': before['liveSha256'],
                         'previousRelease': before['liveRelease'], 'pruned': self.prune(directory)}
-            self.install(previous)
-            if previous_record is None:
-                self.record.unlink()
-            else:
-                self.record.write_bytes(previous_record)
-            restored = self.restart_and_wait()
-            raise ReleaseError('The new binary did not become healthy; the previous binary was put back and is ' +
+            restored = self.put_back(previous, previous_record)
+            raise ReleaseError(f'{problem}; the previous binary was put back and is ' +
                                ('healthy' if restored else 'NOT healthy'))
+
+    def put_back(self, binary, record):
+        self.install(binary)
+        if record is None:
+            self.record.unlink(missing_ok=True)
+        else:
+            self.record.write_bytes(record)
+        try:
+            return self.restart_and_wait()
+        except Exception:
+            return False
 
     def rollback(self, identifier):
         with self.locked():
             directory, record = self.staged(identifier)
             previous = directory / 'previous-veil-server'
-            require(previous.is_file(), 'This release kept no previous binary')
             live = file_digest(self.binary)
-            if live == file_digest(previous):
+            if live != record['binarySha256']:
+                # Never switched to, or already put back. The job asks whenever an activation started.
+                require(not previous.is_file() or live == file_digest(previous),
+                        'The live binary no longer belongs to this deployment; not changing it')
                 return {'state': 'not-needed', **self.live()}
-            require(live == record['binarySha256'], 'The live binary no longer belongs to this deployment; not changing it')
+            require(previous.is_file(), 'This release kept no previous binary')
+            kept_record = directory / 'previous-current.json'
             self.install(previous)
-            if self.record.is_file():
-                self.record.unlink()
+            if kept_record.is_file():
+                self.record.write_bytes(kept_record.read_bytes())
+            else:
+                self.record.unlink(missing_ok=True)
             restored = self.restart_and_wait()
             return {'state': 'rolled-back', 'failedRelease': identifier, 'healthy': restored, **self.live()}
 
@@ -240,11 +274,13 @@ def main(argv):
                 result = origin.stage(*argv[2:7])
             elif len(argv) == 3 and argv[1] == 'show':
                 result = {**origin.staged(argv[2])[1], **origin.live(), 'healthy': origin.health()}
-            elif len(argv) == 3 and argv[1] in ('activate', 'rollback'):
-                result = getattr(origin, argv[1])(argv[2])
+            elif len(argv) == 4 and argv[1] == 'activate':
+                result = origin.activate(argv[2], argv[3])
+            elif len(argv) == 3 and argv[1] == 'rollback':
+                result = origin.rollback(argv[2])
             else:
                 raise ReleaseError('Usage: release_ops.py package BINARY COMMIT MIGRATIONS_DIR SYMBOLS OUTPUT | status | '
-                                   'stage ID COMMIT UPLOAD SHA256 MIGRATIONS | show ID | activate ID | rollback ID')
+                                   'stage ID COMMIT UPLOAD SHA256 MIGRATIONS | show ID | activate ID SHA256 | rollback ID')
     except (ReleaseError, OSError, ValueError) as error:
         print(f'veil-server release refused: {error}', file=sys.stderr)
         return 1

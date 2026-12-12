@@ -5,8 +5,10 @@
 // verify-only cross-builds the aarch64 release binary from a commit on main and reads what is live. stage-only
 // also copies the binary to the origin as a plain file; it is never started there, because the server applies its
 // database migrations when it starts. activate-production takes the staged release named by EXPECTED_RELEASE
-// without rebuilding it, asks for approval, then backs up the database, installs the binary, restarts the service
-// and checks its health; an unhealthy start puts the previous binary back. Migrations are not undone by that.
+// without rebuilding it, asks for approval, then backs up the database, installs the binary whose full SHA-256 the
+// approval showed, restarts the service and checks its health; an unhealthy start, or any failure after the install,
+// puts the previous binary back. A failed run whose activation started asks the origin to roll back, which changes
+// nothing for a release that never went live. Migrations are not undone by either.
 // The nginx site, the public pages, the configuration and Vault are not managed here.
 //
 // Every run first tests the origin helper. stage-only and activate-production also run the CI gate (gate.sh of
@@ -211,8 +213,9 @@ cat "$EVIDENCE/staged.json"
                 timeout(time: 15, unit: 'MINUTES') {
                     sh '''#!/bin/bash
 set -euo pipefail
+date -u +%Y-%m-%dT%H:%M:%SZ > "$EVIDENCE/activation-started.txt"
 ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=12 "$ORIGIN" \\
-  "sudo -n python3 - activate $RELEASE_ID" < "$TOOLS/release_ops.py" > "$EVIDENCE/activation.json"
+  "sudo -n python3 - activate $RELEASE_ID $STAGED_BINARY_SHA256" < "$TOOLS/release_ops.py" > "$EVIDENCE/activation.json"
 cat "$EVIDENCE/activation.json"
 status=$(curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' "$HEALTH")
 printf '%s %s\\n' "$status" "$HEALTH" | tee "$EVIDENCE/public-checks.txt"
@@ -227,8 +230,10 @@ printf '%s %s\\n' "$status" "$HEALTH" | tee "$EVIDENCE/public-checks.txt"
         unsuccessful {
             node('ssh-agent-with-docker') {
                 script {
-                    if (fileExists("${env.EVIDENCE}/activation.json") &&
-                            jsonField("${env.EVIDENCE}/activation.json", 'state') == 'activated') {
+                    // An activation that started may have switched the binary even when its answer is missing.
+                    def receipt = "${env.EVIDENCE}/activation.json"
+                    def unchanged = fileExists(receipt) && readFile(receipt).trim() && jsonField(receipt, 'state') == 'unchanged'
+                    if (fileExists("${env.EVIDENCE}/activation-started.txt") && !unchanged) {
                         sh '''#!/bin/bash
 set -euo pipefail
 ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=12 "$ORIGIN" \\
@@ -239,13 +244,10 @@ cat "$EVIDENCE/rollback.json"
                 }
             }
         }
-        always {
-            node('ssh-agent-with-docker') {
-                archiveArtifacts artifacts: 'deploy-evidence/*.json,deploy-evidence/*.txt', allowEmptyArchive: true
-            }
-        }
         cleanup {
             node('ssh-agent-with-docker') {
+                // After the rollback, so its answer is archived too.
+                archiveArtifacts artifacts: 'deploy-evidence/*.json,deploy-evidence/*.txt', allowEmptyArchive: true
                 cleanWs(deleteDirs: true, notFailBuild: true)
             }
         }
