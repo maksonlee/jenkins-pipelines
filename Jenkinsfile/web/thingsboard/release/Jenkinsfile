@@ -1,0 +1,60 @@
+// Releases for maksonlee/thingsboard.git use a reviewed patch on the pinned upstream tag.
+pipeline {
+    agent none
+
+    options {
+        skipDefaultCheckout()
+        timestamps()
+        disableConcurrentBuilds()
+        disableRestartFromStage()
+        buildDiscarder(logRotator(numToKeepStr: '30', artifactNumToKeepStr: '10'))
+        copyArtifactPermission('/web/thingsboard/deploy')
+    }
+
+    parameters {
+        string(name: 'SOURCE_PATCH_SHA256', defaultValue: '', trim: true,
+               description: 'SHA-256 of the reviewed source patch in the agent input directory.')
+        string(name: 'SOURCE_TREE', defaultValue: '', trim: true,
+               description: 'Expected Git tree of the patched source.')
+    }
+
+    stages {
+        stage('Initialize Jenkins parameters') {
+            when { expression { env.BUILD_NUMBER == '1' && !params.SOURCE_PATCH_SHA256 && !params.SOURCE_TREE } }
+            steps {
+                echo 'Release parameters initialized. Supply the reviewed patch SHA-256 and Git tree.'
+            }
+        }
+
+        stage('Build and verify ThingsBoard') {
+            when {
+                beforeAgent true
+                expression { env.BUILD_NUMBER != '1' || params.SOURCE_PATCH_SHA256 || params.SOURCE_TREE }
+            }
+            agent { label 'ssh-agent-with-docker' }
+            options { timeout(time: 180, unit: 'MINUTES') }
+            steps {
+                script {
+                    if (!(params.SOURCE_PATCH_SHA256 ==~ /[0-9a-f]{64}/) || !(params.SOURCE_TREE ==~ /[0-9a-f]{40}/)) {
+                        error('Provide the reviewed source patch SHA-256 and full Git tree.')
+                    }
+                }
+                deleteDir()
+                dir('pipeline-source') {
+                    checkout changelog: false, poll: false, scm: scm
+                }
+                sh 'bash pipeline-source/Jenkinsfile/web/thingsboard/release/build.sh'
+                archiveArtifacts artifacts: 'release/*', fingerprint: true
+            }
+            post {
+                always {
+                    junit testResults: 'source/**/target/surefire-reports/TEST-*.xml', allowEmptyResults: true
+                    archiveArtifacts artifacts: 'release/test-phases.tsv', allowEmptyArchive: true
+                }
+                cleanup {
+                    deleteDir()
+                }
+            }
+        }
+    }
+}

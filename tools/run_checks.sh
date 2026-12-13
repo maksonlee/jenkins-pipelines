@@ -31,6 +31,11 @@ python3 -B -m unittest discover -s Jenkinsfile/web/veil-backend/deploy -p 'test_
 echo '== Taiwan Weather deploy tests'
 python3 -B -m unittest discover -s Jenkinsfile/web/taiwan-weather/deploy -p 'test_*.py'
 
+echo '== ThingsBoard release and deploy checks'
+bash -n Jenkinsfile/web/thingsboard/release/build.sh
+bash -n Jenkinsfile/web/thingsboard/deploy/worker.sh
+python3 -B -m unittest discover -s Jenkinsfile/web/thingsboard/deploy -p 'test_*.py'
+
 echo '== homelab-ansible check summary tests'
 python3 -B -m unittest discover -s Jenkinsfile/infra/homelab-ansible/check -p 'test_*.py'
 

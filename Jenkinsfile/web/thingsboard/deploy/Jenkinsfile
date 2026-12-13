@@ -1,0 +1,131 @@
+def initializing() {
+    env.BUILD_NUMBER == '1' && !params.RELEASE_BUILD && !params.DEB_SHA256 && !params.SOURCE_PATCH_SHA256
+}
+
+def copyReviewedRelease() {
+    copyArtifacts(projectName: '/web/thingsboard/release', selector: specific(params.RELEASE_BUILD),
+                  filter: 'release/release.json,release/thingsboard-4.4.2-makson-a.deb,release/thingsboard-4.4.2-makson-a.deb.sha256',
+                  fingerprintArtifacts: true)
+}
+
+pipeline {
+    agent none
+
+    options {
+        skipDefaultCheckout()
+        timestamps()
+        disableConcurrentBuilds()
+        disableRestartFromStage()
+        buildDiscarder(logRotator(numToKeepStr: '30', artifactNumToKeepStr: '15'))
+    }
+
+    parameters {
+        choice(name: 'MODE', choices: ['verify-only', 'activate-production'],
+               description: 'Verify a release or install it at the production origin after approval.')
+        string(name: 'RELEASE_BUILD', defaultValue: '', trim: true, description: 'Successful web/thingsboard/release build number.')
+        string(name: 'DEB_SHA256', defaultValue: '', trim: true, description: 'Reviewed Debian artifact SHA-256.')
+        string(name: 'SOURCE_PATCH_SHA256', defaultValue: '', trim: true, description: 'Reviewed source patch SHA-256.')
+        string(name: 'SITE_CONFIG_SHA256', defaultValue: '', trim: true, description: 'Reviewed private site configuration SHA-256.')
+        string(name: 'ROLLBACK_DEB_SHA256', defaultValue: '', trim: true, description: 'SHA-256 of the verified current production package.')
+    }
+
+    environment {
+        TOOLS = 'pipeline-source/Jenkinsfile/web/thingsboard/deploy'
+    }
+
+    stages {
+        stage('Initialize Jenkins parameters') {
+            when { expression { initializing() } }
+            steps {
+                echo 'Deployment parameters initialized. Select the reviewed release in Build with Parameters.'
+            }
+        }
+
+        stage('Select a successful release') {
+            when { expression { !initializing() } }
+            steps {
+                script {
+                    if (!(params.MODE in ['verify-only', 'activate-production']) ||
+                            !(params.RELEASE_BUILD ==~ /[1-9][0-9]{0,8}/) ||
+                            !(params.DEB_SHA256 ==~ /[a-f0-9]{64}/) ||
+                            !(params.SOURCE_PATCH_SHA256 ==~ /[a-f0-9]{64}/)) {
+                        error('Provide a release build number and reviewed package and source patch SHA-256 digests.')
+                    }
+                    if (params.MODE == 'activate-production' &&
+                            (!(params.SITE_CONFIG_SHA256 ==~ /[a-f0-9]{64}/) || !(params.ROLLBACK_DEB_SHA256 ==~ /[a-f0-9]{64}/))) {
+                        error('Production activation also requires reviewed site configuration and rollback package SHA-256 digests.')
+                    }
+                    def release = timeout(time: 2, unit: 'MINUTES') {
+                        waitForBuild(runId: "web/thingsboard/release#${params.RELEASE_BUILD}", propagate: false, propagateAbort: false)
+                    }
+                    if (release.result != 'SUCCESS' || release.number.toString() != params.RELEASE_BUILD) {
+                        error('The selected release build must have result SUCCESS.')
+                    }
+                }
+            }
+        }
+
+        stage('Verify deployment inputs') {
+            when { beforeAgent true; expression { !initializing() } }
+            agent { label 'ssh-agent-with-docker' }
+            options { timeout(time: 15, unit: 'MINUTES') }
+            steps {
+                deleteDir()
+                dir('pipeline-source') {
+                    checkout changelog: false, poll: false, scm: scm
+                }
+                script {
+                    copyReviewedRelease()
+                }
+                sh 'bash "$TOOLS/worker.sh" verify'
+                script {
+                    env.TB_PACKAGE_VERSION = readFile('deploy-evidence/package-version.txt').trim()
+                    if (params.MODE == 'activate-production') {
+                        env.TB_DEPLOY_TARGET = readFile('deploy-inputs/target.txt').trim()
+                    }
+                }
+                archiveArtifacts artifacts: 'deploy-evidence/*', fingerprint: true
+                stash name: 'reviewed-deployment-tools', includes: "${env.TOOLS}/**"
+            }
+            post {
+                cleanup {
+                    deleteDir()
+                }
+            }
+        }
+
+        stage('Approve production activation') {
+            when { expression { params.MODE == 'activate-production' && !initializing() } }
+            steps {
+                timeout(time: 60, unit: 'MINUTES') {
+                    input id: 'ApproveThingsBoardDeploy', message: "Install on ${env.TB_DEPLOY_TARGET}. " +
+                        "Release #${params.RELEASE_BUILD}, Debian version ${env.TB_PACKAGE_VERSION}, application 4.4.2+m-a. " +
+                        "Upstream 1a752bb67f83690630ce92ef67310bb35d6badd9, source patch SHA-256 ${params.SOURCE_PATCH_SHA256}, " +
+                        "DEB SHA-256 ${params.DEB_SHA256}. Site configuration SHA-256 ${params.SITE_CONFIG_SHA256}, " +
+                        "rollback DEB SHA-256 ${params.ROLLBACK_DEB_SHA256}."
+                }
+            }
+        }
+
+        stage('Activate and verify production') {
+            when { beforeAgent true; expression { params.MODE == 'activate-production' && !initializing() } }
+            agent { label 'ssh-agent-with-docker' }
+            steps {
+                deleteDir()
+                unstash 'reviewed-deployment-tools'
+                script {
+                    copyReviewedRelease()
+                }
+                sh 'bash "$TOOLS/worker.sh" activate'
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: 'deploy-evidence/production.jsonl', allowEmptyArchive: true
+                }
+                cleanup {
+                    deleteDir()
+                }
+            }
+        }
+    }
+}

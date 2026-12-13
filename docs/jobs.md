@@ -170,6 +170,29 @@ same identifiers and the destination. The weather collector reads its CWA
 credential from the protected origin configuration. See the [Taiwan Weather origin
 runbook](../Jenkinsfile/web/taiwan-weather/deploy/README.md).
 
+### ThingsBoard
+
+`web/thingsboard/release` is a manual build of upstream ThingsBoard 4.4.2 with the
+reviewed LwM2M certificate provisioning and native version patch. It uses the
+official tag's pinned commit, a patch named `<sha256>.patch` from the build
+agent's private ThingsBoard inputs, and the independently reviewed Git tree.
+It compiles the backend, runs the affected transport suites and selected DAO,
+application, and migration tests, and builds the UI and Debian package. It
+archives the patch, checksums, package, and release metadata. The native Git
+metadata records the upstream commit and a dirty worktree. The release metadata
+identifies the exact patched tree and the resolved ThingsBoard AI snapshot.
+
+`web/thingsboard/deploy` verifies an exact successful release build using the
+package and source patch SHA-256 digests. Its default mode verifies offline.
+Activation also takes the digests of the reviewed private site JSON and the
+current production package, named `<sha256>.json` and `<sha256>.deb` in the same
+agent inputs. The manual input identifies the target and digests and releases the
+executor while it waits. After approval, the job uses the agent's SSH key and
+host-key verification, verifies the staged files as root, and runs the
+deployment helper. The helper checks the origin, preserves the current package,
+configuration and database, and verifies migration and steady operation.
+Production state and backup contents stay on the origin.
+
 ### homelab-ansible
 
 `infra/homelab-ansible/ci` polls `maksonlee/homelab-ansible` every ten minutes (the repository has no webhook) and
