@@ -1,4 +1,4 @@
-"""Offline coverage for replacing a verified Internal release without changing listing text."""
+"""Offline coverage for replacing a verified Internal release and its approved listing assets."""
 
 from copy import deepcopy
 import hashlib
@@ -22,7 +22,8 @@ NOTES = {"en-US": "Improved weather display.", "zh-TW": "改善天氣顯示。"}
 
 class FakeInternalUpdate:
     def __init__(self, listings, details, images, previous_status="draft"):
-        self.listings = listings
+        self.listings = deepcopy(listings)
+        self.staged_listings = None
         self.details = details
         self.images = {key: list(hashes) for key, hashes in images.items()}
         self.images[("en-US", "phoneScreenshots")] = ["3" * 64]
@@ -40,16 +41,21 @@ class FakeInternalUpdate:
         self.changed_other_tracks_in = None
         self.reject_commit = False
         self.bad_readback = False
+        self.changed_listing_in = None
 
     def __call__(self, method, url, *, data=None, **_options):
         target = url.replace(UPLOAD, "UPLOAD").replace(APP, "APP")
         self.calls.append((method, target, data))
         if (method, target) == ("POST", "APP/edits"):
-            return {"id": next(self.edit_ids)}
+            edit_id = next(self.edit_ids)
+            if edit_id == "upload-edit":
+                self.staged_listings = deepcopy(self.listings)
+            return {"id": edit_id}
         if (method, target) == ("POST", GUARDED_COMMIT):
             if self.reject_commit:
                 raise SystemExit("Google Play edit commit failed: HTTP 400")
             self.current = self.staged
+            self.listings = self.staged_listings
             return {}
         if (method, target) == ("POST", "APP/edits/upload-edit:validate"):
             self.validated = True
@@ -84,8 +90,17 @@ class FakeInternalUpdate:
         if resource.startswith("listings/"):
             locale, _, kind = resource.removeprefix("listings/").partition("/")
             image_type, _, _ = kind.partition("?")
-            if method == "GET" and not image_type:
-                return self.listings[locale]
+            if not image_type:
+                listings = self.staged_listings if edit_id == "upload-edit" else self.listings
+                if method == "GET":
+                    listing = listings[locale]
+                    if (locale == "en-US" and self.changed_listing_in == edit_id
+                            and (edit_id == "read-edit" or self.staged_listings != self.listings)):
+                        return {**listing, "video": "https://example.invalid/changed-video"}
+                    return listing
+                if method == "PATCH" and edit_id == "upload-edit":
+                    listings[locale] = {**listings[locale], **data}
+                    return listings[locale]
             image_set = self.images[(locale, image_type)]
             if method == "GET":
                 return {"images": [{"sha256": sha} for sha in image_set]}
@@ -133,7 +148,7 @@ class VerifiedInternalUpdateTest(unittest.TestCase):
     def fake(self, previous_status="draft"):
         return FakeInternalUpdate(self.listings, self.details, self.images, previous_status)
 
-    def run_upload(self, fake, *, omit=(), status="completed", track="internal"):
+    def run_upload(self, fake, *, omit=(), status="completed", track="internal", settings=None):
         environment = {
             "EXPECTED_AAB_SHA256": NEXT_SHA,
             "PLAY_VERSION_CODE": "2",
@@ -142,13 +157,24 @@ class VerifiedInternalUpdateTest(unittest.TestCase):
             "PLAY_PREVIOUS_INTERNAL_VERSION_CODE": "1",
             "PLAY_PREVIOUS_INTERNAL_AAB_SHA256": PREVIOUS_SHA,
         }
+        environment.update(settings or {})
         for key in omit:
             del environment[key]
         with (mock.patch.object(play_api, "load_service", return_value={}),
               mock.patch.object(play_api, "access_token", return_value="fixture-token"),
               mock.patch.object(play_api, "request_json", side_effect=fake),
-              mock.patch("sys.stdout", new_callable=io.StringIO)):
+              mock.patch("sys.stdout", new_callable=io.StringIO) as stdout):
             upload.main(["unused", str(self.bundle), PACKAGE, track, status, "", str(self.notes)], environment)
+        return stdout.getvalue()
+
+    def description_settings(self):
+        return {
+            "PLAY_UPDATE_INTERNAL_DESCRIPTIONS": "true",
+            "PLAY_PREVIOUS_INTERNAL_LISTING_SHA256": upload.listing_text_sha256(self.listings),
+        }
+
+    def write_listing_text(self, language, name, text):
+        (self.metadata / "listings" / language / name).write_text(text, encoding="utf-8")
 
     def test_replaces_verified_internal_release_and_preserves_populated_tracks(self):
         for status in ("draft", "completed"):
@@ -239,3 +265,71 @@ class VerifiedInternalUpdateTest(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "requires completed status and approved"):
                     self.run_upload(fake, omit=missing)
                 self.assertEqual(fake.calls, [])
+
+    def test_updates_only_approved_description_fields_and_verifies_readback(self):
+        fake = self.fake("completed")
+        fake.listings["en-US"].update(language="en-US", video="https://example.invalid/original-video")
+        fake.listings["fr-FR"] = {"language": "fr-FR", "title": "Météo", "fullDescription": "Prévisions"}
+        baseline = deepcopy(fake.listings)
+        self.write_listing_text("en-US", "short-description.txt", "New short")
+        self.write_listing_text("en-US", "full-description.txt", "New full")
+        self.write_listing_text("zh-TW", "full-description.txt", "新版天氣預報")
+        settings = self.description_settings()
+
+        output = self.run_upload(fake, settings=settings)
+
+        self.assertEqual([call for call in fake.calls if call[0] == "PATCH"], [
+            ("PATCH", "APP/edits/upload-edit/listings/en-US", {"shortDescription": "New short", "fullDescription": "New full"}),
+            ("PATCH", "APP/edits/upload-edit/listings/zh-TW", {"fullDescription": "新版天氣預報"}),
+        ])
+        baseline["en-US"].update(shortDescription="New short", fullDescription="New full")
+        baseline["zh-TW"].update(fullDescription="新版天氣預報")
+        self.assertEqual(baseline, fake.listings)
+        self.assertEqual(self.images, fake.images)
+        self.assertEqual(self.details, fake.details)
+        self.assertIn(f'listing text SHA-256 {settings["PLAY_PREVIOUS_INTERNAL_LISTING_SHA256"]}', output)
+        self.assertIn("Verified committed Internal listing text SHA-256", output)
+        self.assertIn(("POST", GUARDED_COMMIT, None), fake.calls)
+
+    def test_rejects_listing_drift_before_uploading_bundle(self):
+        fake = self.fake()
+        fake.listings["zh-TW"]["shortDescription"] = "Unreviewed change"
+        with self.assertRaisesRegex(SystemExit, "approved predecessor SHA-256"):
+            self.run_upload(fake, settings=self.description_settings())
+        self.assertEqual([(method, path) for method, path, _ in fake.calls if method != "GET"],
+                         [("POST", "APP/edits"), ("DELETE", "APP/edits/upload-edit")])
+
+    def test_rejects_title_change_before_uploading_bundle(self):
+        fake = self.fake()
+        self.write_listing_text("en-US", "title.txt", "Different title")
+        with self.assertRaisesRegex(SystemExit, "unchanged title for en-US"):
+            self.run_upload(fake, settings=self.description_settings())
+        self.assertEqual([(method, path) for method, path, _ in fake.calls if method != "GET"],
+                         [("POST", "APP/edits"), ("DELETE", "APP/edits/upload-edit")])
+
+    def test_description_update_requires_verified_mode_and_digest_before_edit(self):
+        for override in ({"PLAY_PREVIOUS_INTERNAL_LISTING_SHA256": ""}, {"PLAY_UPDATE_INTERNAL_DESCRIPTIONS": "false"}):
+            with self.subTest(override=override):
+                fake = self.fake()
+                with self.assertRaisesRegex(SystemExit, "require verified Internal mode and the approved predecessor listing"):
+                    self.run_upload(fake, settings=self.description_settings() | override)
+                self.assertEqual(fake.calls, [])
+
+    def test_unopted_internal_update_still_rejects_listing_text_changes(self):
+        fake = self.fake()
+        self.write_listing_text("en-US", "full-description.txt", "New full")
+        with self.assertRaisesRegex(SystemExit, "differs from the approved en-US listing"):
+            self.run_upload(fake)
+        self.assertEqual([(method, path) for method, path, _ in fake.calls if method != "GET"],
+                         [("POST", "APP/edits"), ("DELETE", "APP/edits/upload-edit")])
+
+    def test_promotion_video_mismatch_fails_before_commit_or_during_readback(self):
+        self.write_listing_text("en-US", "full-description.txt", "New full")
+        for edit in ("upload-edit", "read-edit"):
+            with self.subTest(edit=edit):
+                fake = self.fake()
+                fake.changed_listing_in = edit
+                with self.assertRaisesRegex(SystemExit, "differs from the approved en-US listing"):
+                    self.run_upload(fake, settings=self.description_settings())
+                self.assertEqual(fake.calls[-1], ("DELETE", f"APP/edits/{edit}", None))
+                self.assertEqual(("POST", GUARDED_COMMIT, None) in fake.calls, edit == "read-edit")

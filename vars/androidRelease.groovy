@@ -190,20 +190,27 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                             "SHA-256 ${env.RELEASE_SIGNER_SHA256}" +
                             (config.verifyUploadCertificate ? ' (matches Vault certificate_sha256)' : '') + ', to Google Play ' +
                             "${params.PLAY_TRACK} as ${params.PLAY_RELEASE_STATUS}" +
-                            (config.verifyInternalUpdate ? ', with the phone screenshots from this commit?' :
+                            (config.updateInternalDescriptions ? ', with the en-US and zh-TW short and full descriptions and phone screenshots from this commit?' :
+                                config.verifyInternalUpdate ? ', with the phone screenshots from this commit?' :
                                 config.publishListingsWithRelease ? ', together with the store listing from this commit?' : '?') +
                             (config.approvalNote ? " ${config.approvalNote}" : '')
                         if (config.verifyInternalUpdate) {
+                            def approvalFields = [
+                                string(name: 'PREVIOUS_INTERNAL_VERSION_CODE', trim: true,
+                                    description: 'Version code in the verified previous Play release receipt'),
+                                string(name: 'PREVIOUS_INTERNAL_AAB_SHA256', trim: true,
+                                    description: 'AAB SHA-256 in the verified previous Play release receipt')
+                            ]
+                            if (config.updateInternalDescriptions) {
+                                approvalFields.add(string(name: 'PREVIOUS_INTERNAL_LISTING_SHA256', trim: true,
+                                    description: 'SHA-256 of the en-US and zh-TW title and descriptions from the verified predecessor commit'))
+                            }
                             def previous = input id: 'ApproveInternalUpdate',
                                 message: approval + ' Enter the approved identity of the existing Internal release. ' +
                                     'Play will reject the update if changes are already in review. ' +
-                                    'An accepted edit can send other queued app changes for review.',
-                                parameters: [
-                                    string(name: 'PREVIOUS_INTERNAL_VERSION_CODE', trim: true,
-                                        description: 'Version code in the verified previous Play release receipt'),
-                                    string(name: 'PREVIOUS_INTERNAL_AAB_SHA256', trim: true,
-                                        description: 'AAB SHA-256 in the verified previous Play release receipt')
-                                ]
+                                    'An accepted edit can send other queued app changes for review.' +
+                                    (config.updateInternalDescriptions ? ' Use the verified predecessor listing SHA-256 for both locales.' : ''),
+                                parameters: approvalFields
                             def version = previous.PREVIOUS_INTERNAL_VERSION_CODE?.trim()
                             def sha = previous.PREVIOUS_INTERNAL_AAB_SHA256?.trim()?.toLowerCase()
                             if (!(version ==~ /^[1-9][0-9]{0,9}$/) || !(sha ==~ /^[a-f0-9]{64}$/) ||
@@ -212,6 +219,13 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                             }
                             env.PREVIOUS_INTERNAL_VERSION_CODE = version
                             env.PREVIOUS_INTERNAL_AAB_SHA256 = sha
+                            if (config.updateInternalDescriptions) {
+                                def listingSha = previous.PREVIOUS_INTERNAL_LISTING_SHA256?.trim()?.toLowerCase()
+                                if (!(listingSha ==~ /^[a-f0-9]{64}$/)) {
+                                    error 'The verified previous Internal listing SHA-256 is required'
+                                }
+                                env.PREVIOUS_INTERNAL_LISTING_SHA256 = listingSha
+                            }
                         } else {
                             input message: approval
                         }
@@ -251,8 +265,10 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                             verifyInternalDraft: config.verifyInternalDraft,
                             verifyInitialListing: config.verifyInitialListing,
                             verifyInternalUpdate: config.verifyInternalUpdate,
+                            updateInternalDescriptions: config.updateInternalDescriptions,
                             previousInternalVersionCode: config.verifyInternalUpdate ? env.PREVIOUS_INTERNAL_VERSION_CODE : '',
-                            previousInternalAabSha256: config.verifyInternalUpdate ? env.PREVIOUS_INTERNAL_AAB_SHA256 : ''
+                            previousInternalAabSha256: config.verifyInternalUpdate ? env.PREVIOUS_INTERNAL_AAB_SHA256 : '',
+                            previousInternalListingSha256: config.updateInternalDescriptions ? env.PREVIOUS_INTERNAL_LISTING_SHA256 : ''
                         )
                     }
                 }
@@ -407,6 +423,7 @@ def androidReleaseConfig(Map cfg) {
         verifyInternalDraft      : cfg.verifyInternalDraft == true,
         verifyInitialListing     : cfg.verifyInitialListing == true,
         verifyInternalUpdate     : cfg.verifyInternalUpdate == true,
+        updateInternalDescriptions: cfg.updateInternalDescriptions == true,
         updateDraftListing       : cfg.updateDraftListing == true,
         saveDefaultListing       : cfg.saveDefaultListing == true,
         defaultListingStatuses   : (cfg.defaultListingStatuses ?: []) as List,
@@ -472,6 +489,9 @@ def androidReleaseConfig(Map cfg) {
     if (config.verifyInternalUpdate && (config.verifyInternalDraft || config.tracks != ['internal'] ||
         !config.releaseStatuses.contains('completed') || !config.publishListingsWithRelease || !config.verifyUploadCertificate)) {
         error 'androidRelease: verifyInternalUpdate requires Internal completed, verified signer, and listing publication'
+    }
+    if (config.updateInternalDescriptions && !config.verifyInternalUpdate) {
+        error 'androidRelease: updateInternalDescriptions requires verified Internal update mode'
     }
     if (config.dataSafetyPath && (!(config.dataSafetyPath ==~ /^[A-Za-z0-9_][A-Za-z0-9_.\/-]*\.csv$/) ||
             config.dataSafetyPath.contains('..') || !(config.privacyPolicyUrl ==~ /^https:\/\/[a-zA-Z0-9.-]+\/[a-zA-Z0-9_\/-]+$/))) {

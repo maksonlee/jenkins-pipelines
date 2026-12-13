@@ -14,6 +14,8 @@ Environment:
   PLAY_VERIFY_INTERNAL_UPDATE  Verify and replace a previously approved Internal release.
   PLAY_PREVIOUS_INTERNAL_VERSION_CODE  Approved predecessor's version code for an Internal update.
   PLAY_PREVIOUS_INTERNAL_AAB_SHA256  Approved predecessor's AAB hash for an Internal update.
+  PLAY_UPDATE_INTERNAL_DESCRIPTIONS  Allow guarded short and full description changes in en-US and zh-TW.
+  PLAY_PREVIOUS_INTERNAL_LISTING_SHA256  Approved predecessor's localized title and description checksum.
 
 One edit uploads the bundle, syncs listing text, graphics and app details, sets the track release and is
 committed. Flutter, native Android and veil-android releases all upload through this tool.
@@ -335,8 +337,36 @@ def verify_listing_text(token: str, edit_url: str, listings: dict) -> None:
             raise SystemExit(f'Google Play listing text differs from the approved {language} listing')
 
 
+def listing_text_sha256(listings: dict) -> str:
+    encoded = json.dumps(listings, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def plan_description_update(token: str, edit_url: str, approved: dict, previous_listing_sha: str) -> tuple[dict, dict]:
+    current = {language: play_api.request_json('GET', f'{edit_url}/listings/{language}', token=token)
+               for language in sorted(approved)}
+    current_text = {language: {field: current[language].get(field) for field in listing}
+                    for language, listing in approved.items()}
+    if listing_text_sha256(current_text) != previous_listing_sha:
+        raise SystemExit('Google Play listing text does not match the approved predecessor SHA-256')
+    patches = {}
+    expected = {}
+    for language, listing in approved.items():
+        before = current[language]
+        if before.get('title') != listing['title']:
+            raise SystemExit(f'Verified Internal description update requires an unchanged title for {language}')
+        patch = {field: listing[field] for field in ('shortDescription', 'fullDescription')
+                 if before.get(field) != listing[field]}
+        if patch:
+            patches[language] = patch
+        expected[language] = {**before, **patch, 'video': before.get('video')}
+    print(f'Verified preceding Internal listing text SHA-256 {previous_listing_sha} for {len(expected)} locale(s).')
+    return expected, patches
+
+
 def verify_committed_internal_release(token: str, base: str, version_code: str, sha256: str, listings: dict, notes: list,
-                                      status: str, metadata_root='', details=None, other_tracks: tuple | None = None) -> None:
+                                      status: str, metadata_root='', details=None, other_tracks: tuple | None = None,
+                                      listing_sha: str = '') -> None:
     read_edit = play_api.request_json('POST', base + '/edits', token=token)
     read_url = base + '/edits/' + play_api.quote(read_edit['id'])
     try:
@@ -352,6 +382,8 @@ def verify_committed_internal_release(token: str, base: str, version_code: str, 
             verify_listing_assets(token, read_url, metadata_root, details)
     finally:
         play_api.request_json('DELETE', read_url, token=token)
+    if listing_sha:
+        print(f'Verified committed Internal listing text SHA-256 {listing_sha} for {len(listings)} locale(s).')
     print(f'Verified committed Internal {status}: versionCode {version_code}, AAB SHA-256 {sha256}, '
           f'{len(expected_notes)} release note locale(s), {len(listings)} listing locale(s).')
 
@@ -376,6 +408,16 @@ def approved_predecessor(environ, track, status, verify_draft) -> tuple | None:
             or not re.fullmatch('[a-f0-9]{64}', candidate_sha)):
         raise SystemExit('Verified Internal update requires completed status and approved previous and newer AAB identities')
     return previous_version, previous_sha
+
+
+def approved_listing_sha256(environ, predecessor) -> str:
+    mode = environ.get('PLAY_UPDATE_INTERNAL_DESCRIPTIONS', 'false')
+    approved = environ.get('PLAY_PREVIOUS_INTERNAL_LISTING_SHA256', '')
+    if mode == 'true' and predecessor and re.fullmatch('[a-f0-9]{64}', approved):
+        return approved
+    if mode == 'false' and not approved:
+        return ''
+    raise SystemExit('Internal description updates require verified Internal mode and the approved predecessor listing SHA-256')
 
 
 def update_listings(metadata_root: str, notes: list) -> dict:
@@ -414,7 +456,11 @@ def main(argv, environ=os.environ) -> None:
     if verify_listing and (not verify_draft or not metadata_root or not (pathlib.Path(metadata_root) / 'listings').is_dir()):
         raise SystemExit('Verified initial listing requires Internal draft mode and store listing files')
     predecessor = approved_predecessor(environ, track, status, verify_draft)
+    previous_listing_sha = approved_listing_sha256(environ, predecessor)
     expected_listings = update_listings(metadata_root, notes) if predecessor else {}
+    if previous_listing_sha and set(expected_listings) != {'en-US', 'zh-TW'}:
+        raise SystemExit('Internal description updates require the en-US and zh-TW listings')
+    listing_sha = listing_text_sha256(expected_listings) if previous_listing_sha else ''
     guarded = verify_draft or predecessor is not None
     token = play_api.access_token(play_api.load_service(service_json))
     base = play_api.app_url(package_name)
@@ -423,6 +469,7 @@ def main(argv, environ=os.environ) -> None:
     edit_url = base + f'/edits/{edit_id}'
     track_url = edit_url + f'/tracks/{play_api.quote(track)}'
     other_tracks = None
+    description_patches = {}
     try:
         sha256 = hashlib.sha256(bundle).hexdigest() if guarded else ''
         reuse_bundle = verify_draft and has_existing_bundle(token, edit_url, environ['PLAY_VERSION_CODE'], sha256)
@@ -432,7 +479,11 @@ def main(argv, environ=os.environ) -> None:
             other_tracks = other_track_snapshot(token, edit_url)
             verify_internal_bundle(token, edit_url, previous_version, previous_sha)
             details = listing_details(metadata_root)
-            verify_listing_text(token, edit_url, expected_listings)
+            if previous_listing_sha:
+                expected_listings, description_patches = plan_description_update(token, edit_url, expected_listings,
+                                                                                previous_listing_sha)
+            else:
+                verify_listing_text(token, edit_url, expected_listings)
             verify_listing_assets(token, edit_url, metadata_root, details, before_screenshot_update=True)
         draft_plan = plan_draft_listings(token, edit_url, metadata_root) if verify_draft else None
         if reuse_bundle:
@@ -445,6 +496,9 @@ def main(argv, environ=os.environ) -> None:
             print(f'Uploaded bundle versionCode: {version_code}')
             if guarded:
                 verify_play_bundle(uploaded, environ['PLAY_VERSION_CODE'], sha256)
+        for language, patch in sorted(description_patches.items()):
+            play_api.request_json('PATCH', f'{edit_url}/listings/{language}', token=token, data=patch)
+            print(f'Updated Google Play descriptions for {language} ({", ".join(patch)}).')
         listings = sync_listing_metadata(token, package_name, edit_id, metadata_root, draft_plan=draft_plan,
                                          update_phone_screenshots=predecessor is not None)
         if not predecessor:
@@ -476,7 +530,7 @@ def main(argv, environ=os.environ) -> None:
     if guarded:
         verify_committed_internal_release(token, base, version_code, sha256, expected_listings if predecessor else listings,
                                           notes, status, metadata_root if verify_listing or predecessor else '',
-                                          details, other_tracks)
+                                          details, other_tracks, listing_sha)
 
 
 if __name__ == '__main__':

@@ -178,6 +178,31 @@ the Play files from the approved commit, checks the existing listing text, app d
 configured graphic sets, and replaces only the phone screenshot sets that differ. It includes the
 approved release notes for every listing locale.
 
+Taiwan Weather enables `updateInternalDescriptions: true`. Its approval covers the `en-US` and `zh-TW`
+short and full descriptions and phone screenshots in the same commit. The approval also requires
+`PREVIOUS_INTERNAL_LISTING_SHA256` from the verified predecessor's listing files. In the upload edit,
+the job compares that hash with the live titles and descriptions and requires the approved titles to
+match the candidate. It patches only descriptions that differ and checks the resulting listings,
+including their existing promotional video URLs, before commit and again in the fresh read edit.
+
+Compute the predecessor listing hash from that release's verified app checkout. Use the normalized
+listing parser, then encode the language-to-fields mapping as compact, sorted-key UTF-8 JSON without
+escaping non-ASCII characters. Run this from the pipeline repository root with the predecessor's
+Play metadata directory as the argument.
+
+```bash
+python3 -B - /path/to/verified-app/app/src/main/play <<'PY'
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path('resources/play').resolve()))
+from play_upload import listing_text, listing_text_sha256
+
+listings = Path(sys.argv[1]) / 'listings'
+print(listing_text_sha256({locale: listing_text(listings / locale) for locale in ('en-US', 'zh-TW')}))
+PY
+```
+
 The Internal update records the other tracks with releases when it opens the edit. It validates the
 edit and checks those tracks again before committing with `ERROR_IF_IN_REVIEW`. A change to another
 track or a rejected commit stops the job. A successful edit may send other queued app changes for
@@ -211,7 +236,7 @@ verified Internal draft mode.
 | `android/headshot-maker-android/{ci,release}` | package `com.maksonlee.headshotmaker`; same as beepbeep |
 | `android/ijing-learning/{ci,release}` | `main`; unit tests, debug lint and both debug APKs; signed AAB with upload certificate verification; approval for an Internal draft; separate Default store listing operation |
 | `android/taiwandrive/{ci,release}` | engine and pack JVM tests; CI also runs the pipeline, server and script Python suites; alpha/internal; no bundled offline pack; signer checked against Vault |
-| `android/taiwan-weather/{ci,release}` | Standard debug outputs with in-process Kotlin. Release adds release lint, verifies the signer, rejects demo resources, and updates a verified existing Internal release to completed with approved phone screenshots and release notes. |
+| `android/taiwan-weather/{ci,release}` | Standard debug outputs with in-process Kotlin. Release adds release lint, verifies the signer, rejects demo resources, and updates a verified existing Internal release to completed with approved descriptions, phone screenshots and release notes. |
 | `android/chinese-almanac/{ci,release}` | Standard debug reports and APKs with in-process Kotlin. Release adds release lint, checks the signer against Vault, and defaults to Internal draft with completed available. Its Default store listing has a separate metadata operation. |
 | `android/gst-stream-wall/ci` | own Jenkinsfile: unit tests, debug lint and the shell debug APK in the gst image; one Gradle worker |
 | `android/termstay/ci` | own Jenkinsfile and image (Ubuntu 26.04 with the packages its DEVELOPMENT.md lists): the repository's setup script and `tool/build-android.ps1 -Abi x86_64`, with its own toolchains cached on the agent |

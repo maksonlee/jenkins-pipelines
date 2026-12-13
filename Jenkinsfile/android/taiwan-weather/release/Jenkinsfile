@@ -10,6 +10,7 @@ androidRelease(
     verifyUploadCertificate: true,
     publishListingsWithRelease: true,
     verifyInternalUpdate: true,
+    updateInternalDescriptions: true,
     dataSafetyPath: 'distribution/google-play/data-safety.csv',
     privacyPolicyUrl: 'https://taiwan-weather.maksonlee.com/privacy',
     forbiddenAabEntry: '^base/assets/v1/'
