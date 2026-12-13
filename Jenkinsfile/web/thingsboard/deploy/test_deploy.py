@@ -5,6 +5,7 @@ network request, or real package installation is used.
 """
 
 import copy
+import hashlib
 import importlib.util
 import io
 import json
@@ -441,6 +442,52 @@ class ConfigurationAndManifestTest(unittest.TestCase):
                     {path: {**file_entry('new'), **change}}, {path: file_entry('old')},
                     {path: file_entry('new')}, {})
                 self.assertEqual(unexpected, [path])
+
+    def test_reviewed_extension_marker_can_adopt_its_incoming_package_mode(self):
+        path = str(deployment.EXTENSIONS / '.gitkeep')
+        old = {**file_entry(hashlib.sha256(b'').hexdigest(), size=0), 'mode': 0o664}
+        incoming = {**old, 'mode': 0o600}
+        result = deployment.assess_files({path: old}, {path: incoming}, {path: old}, {path: incoming}, {})
+        self.assertEqual(result, ([], [path]))
+
+    def test_extension_marker_mode_exception_requires_the_verified_payload_entries(self):
+        path = str(deployment.EXTENSIONS / '.gitkeep')
+        old = {**file_entry(hashlib.sha256(b'').hexdigest(), size=0), 'mode': 0o664}
+        incoming = {**old, 'mode': 0o600}
+        changes = (
+            ({**old, 'sha256': 'site-modified', 'bytes': 14}, incoming),
+            ({**old, 'xattrs': {'system.posix_acl_access': 'site-acl'}}, incoming),
+            (old, {**incoming, 'mode': 0o640}),
+            (old, {**incoming, 'uid': 0}),
+            (old, {**incoming, 'gid': 0}),
+            (old, {**incoming, 'xattrs': {'system.posix_acl_access': 'changed-acl'}}),
+        )
+        for before, after in changes:
+            with self.subTest(before=before, after=after):
+                result = deployment.assess_files({path: before}, {path: after}, {path: old}, {path: incoming}, {})
+                self.assertEqual(result, ([path], []))
+
+    def test_other_packaged_changes_do_not_use_the_extension_marker_exception(self):
+        path = str(deployment.EXTENSIONS / '.gitkeep')
+        old = {**file_entry(hashlib.sha256(b'').hexdigest(), size=0), 'mode': 0o664}
+        incoming = {**old, 'mode': 0o600}
+        nonempty = {**old, 'bytes': 1, 'sha256': hashlib.sha256(b'x').hexdigest()}
+        symlink = {'type': 'symlink', 'target': '/elsewhere', 'mode': 0o664, 'uid': old['uid'],
+                   'gid': old['gid'], 'xattrs': {}}
+        changes = (
+            (str(deployment.EXTENSIONS / 'another-marker'), old, incoming),
+            (path, nonempty, {**nonempty, 'mode': 0o600}),
+            (path, symlink, {**symlink, 'mode': 0o600}),
+            (path, old, {**incoming, 'mode': 0o640}),
+            (path, old, {**incoming, 'uid': 0}),
+            (path, old, {**incoming, 'gid': 0}),
+            (path, old, {**incoming, 'xattrs': {'system.posix_acl_access': 'changed-acl'}}),
+        )
+        for name, previous, candidate in changes:
+            with self.subTest(name=name, previous=previous, candidate=candidate):
+                result = deployment.assess_files({name: previous}, {name: candidate},
+                                                 {name: previous}, {name: candidate}, {})
+                self.assertEqual(result, ([name], []))
 
     def test_runtime_cache_content_may_change_but_its_permissions_may_not(self):
         path = deployment.RUNTIME_CACHE

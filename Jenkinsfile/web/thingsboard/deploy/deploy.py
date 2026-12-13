@@ -910,7 +910,14 @@ def assess_files(before, after, old, incoming, plan, runtime=False):
         if left is not None:
             security = ('type', 'mode', 'uid', 'gid', 'xattrs')
             if any(left.get(key) != right.get(key) for key in security):
-                unexpected.append(path)
+                # Both packages carry this empty directory marker with their build-time mode.
+                if (path == str(EXTENSIONS / '.gitkeep') and left == old.get(path) and right == target
+                        and left.get('type') == 'file' and left.get('bytes') == 0
+                        and left.get('sha256') == hashlib.sha256(b'').hexdigest()
+                        and left.get('mode') == 0o664 and right == {**left, 'mode': 0o600}):
+                    expected_changes.append(path)
+                else:
+                    unexpected.append(path)
                 continue
             if path == plan.get('path') and right.get('sha256') == plan.get('reconciled_sha256'):
                 expected_changes.append(path)
