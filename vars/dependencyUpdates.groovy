@@ -4,14 +4,21 @@
 //     dependencyUpdates(repo: 'beepbeep', branch: 'master')
 //     dependencyUpdates(repo: 'termstay', gradleDir: 'apps/termstay-android')
 //     dependencyUpdates(repo: 'share-notes', branch: 'master', flutter: true)
+//     dependencyUpdates(repo: 'learn-go-board-game', upgrade: [gradleTasks: [':app:testDebugUnitTest', ...]])
 //
 // It checks out the branch tip and runs the Gradle Versions Plugin's dependencyUpdates task through an init script
-// (resources/dependencies), so no project file changes; a Flutter app also gets `flutter pub outdated`. Nothing is
-// built, signed, committed or uploaded, and no credential other than the checkout key is read. A newer version makes
-// the build unstable; a report that cannot be made fails it. See docs/jobs.md.
+// (resources/dependencies), so no project file changes; a Flutter app also gets `flutter pub outdated`. A newer version
+// makes the build unstable; a report that cannot be made fails it.
+//
+// With upgrade, the job then applies the report to gradle/libs.versions.toml and the Gradle wrapper (upgrade.py),
+// runs the project's CI Gradle tasks (the same gradleTasks, maxWorkers and kotlinInProcess as its androidCi job) and,
+// when they pass, commits the changed files as Jenkins and pushes them to the branch, where the project's CI runs.
+// Nothing is pushed when the build or tests fail, and a push that is not a fast-forward is refused. Nothing is signed
+// or uploaded. See docs/jobs.md.
 
 def call(Map cfg) {
     def config = dependencyUpdatesConfig(cfg)
+    def state = [summary: 0]
 
     pipeline {
         agent { label 'ssh-agent-with-docker' }
@@ -20,7 +27,7 @@ def call(Map cfg) {
             timestamps()
             disableConcurrentBuilds()
             skipDefaultCheckout()
-            timeout(time: 45, unit: 'MINUTES')
+            timeout(time: 90, unit: 'MINUTES')
             buildDiscarder(logRotator(numToKeepStr: '26', artifactNumToKeepStr: '26'))
         }
 
@@ -39,9 +46,11 @@ def call(Map cfg) {
                     script {
                         def commit = sh(returnStdout: true, script: 'git -C source rev-parse HEAD').trim()
                         currentBuild.description = "${config.repo} ${config.branch} ${commit.take(12)}"
-                        ['versions.init.gradle.kts', 'gradle-updates.sh', 'flutter-updates.sh', 'summarize.py'].each { name ->
+                        ['versions.init.gradle.kts', 'gradle-updates.sh', 'flutter-updates.sh', 'summarize.py', 'upgrade.py',
+                         'commit.sh'].each { name ->
                             writeFile file: "tools/${name}", text: libraryResource("dependencies/${name}")
                         }
+                        writeFile file: 'tools/ci-gradle.sh', text: libraryResource('android/ci/gradle.sh')
                         sh 'mkdir -p reports android-user-home'
                         writeFile file: 'reports/source.txt',
                                 text: "Repository: maksonlee/${config.repo}\nBranch: ${config.branch}\nCommit: ${commit}\n"
@@ -69,11 +78,24 @@ def call(Map cfg) {
                         if (fileExists('reports/description.txt')) {
                             currentBuild.description += ': ' + readFile('reports/description.txt').trim()
                         }
-                        if (status == 1) {
-                            unstable('Newer versions are available: see the summary above and reports/summary.md')
-                        } else if (status != 0) {
+                        if (status != 0 && status != 1) {
                             error('The dependency report is missing or unreadable')
                         }
+                        state.summary = status
+                        if (status == 1 && !config.upgrade) {
+                            unstable('Newer versions are available: see the summary above and reports/summary.md')
+                        }
+                    }
+                }
+            }
+
+            stage('Upgrade') {
+                when {
+                    expression { return config.upgrade && state.summary == 1 }
+                }
+                steps {
+                    script {
+                        dependencyUpgrade(config)
                     }
                 }
             }
@@ -91,6 +113,11 @@ def call(Map cfg) {
 }
 
 def dependencyUpdatesConfig(Map cfg) {
+    def upgrade = cfg.upgrade ? [
+        gradleTasks    : (cfg.upgrade.gradleTasks ?: []) as List,
+        maxWorkers     : cfg.upgrade.maxWorkers,
+        kotlinInProcess: cfg.upgrade.kotlinInProcess == true
+    ] : null
     def config = [
         repo         : cfg.repo as String,
         branch       : (cfg.branch ?: 'main') as String,
@@ -98,7 +125,8 @@ def dependencyUpdatesConfig(Map cfg) {
         gradleDir    : (cfg.gradleDir ?: '.') as String,
         image        : (cfg.image ?: '') as String,
         insideArgs   : (cfg.insideArgs ?: []) as List,
-        prepareScript: (cfg.prepareScript ?: '') as String
+        prepareScript: (cfg.prepareScript ?: '') as String,
+        upgrade      : upgrade
     ]
     if (!(config.repo ==~ /^[A-Za-z0-9._-]+$/)) {
         error "dependencyUpdates: invalid repo '${config.repo}'"
@@ -116,7 +144,86 @@ def dependencyUpdatesConfig(Map cfg) {
     if (config.flutter && (config.gradleDir != '.' || config.image || config.insideArgs || config.prepareScript)) {
         error 'dependencyUpdates: a Flutter app takes its layout, image and Flutter version from flutterAndroid'
     }
+    if (upgrade) {
+        if (config.flutter || config.image || config.insideArgs || config.prepareScript) {
+            error 'dependencyUpdates: upgrade is for native Android projects in the standard Android image'
+        }
+        if (!upgrade.gradleTasks || upgrade.gradleTasks.any { !(it.toString() ==~ /^[A-Za-z0-9:_.-]+$/) }) {
+            error "dependencyUpdates: upgrade needs the project's CI gradleTasks"
+        }
+        if (upgrade.maxWorkers != null && !(upgrade.maxWorkers.toString() ==~ /^[1-9][0-9]?$/)) {
+            error "dependencyUpdates: invalid upgrade maxWorkers '${upgrade.maxWorkers}'"
+        }
+    }
     return config
+}
+
+// Apply the report, run the project's CI Gradle tasks on the result and, when they pass, commit and push.
+def dependencyUpgrade(Map config) {
+    def workspace = pwd()
+    def gradleDir = config.gradleDir == '.' ? 'source' : "source/${config.gradleDir}"
+    def prepared = sh(returnStatus: true,
+            script: "python3 -I tools/upgrade.py reports '${gradleDir}' --repo-root source")
+    if (prepared == 3) {
+        currentBuild.description += ' | nothing could be upgraded automatically'
+        unstable('Newer versions are available, but none could be applied automatically: see reports/upgrade.md')
+        return
+    }
+    if (prepared != 0) {
+        error('The upgrade could not be prepared: see the log above')
+    }
+    if (!dependencyUpgradeVerify(config, gradleDir)) {
+        currentBuild.description += ' | the upgraded build or tests failed, nothing pushed'
+        error('The upgraded build or tests failed, so nothing was committed: see reports/verify.log')
+    }
+    dir('source') {
+        withEnv(["DEPENDENCY_REPORT_DIR=${workspace}/reports"]) {
+            sh "bash '${workspace}/tools/commit.sh'"
+        }
+        sshagent(credentials: ['vault-github-ssh']) {
+            withEnv(['GIT_SSH_COMMAND=ssh -o BatchMode=yes -o StrictHostKeyChecking=yes']) {
+                sh "git push origin HEAD:refs/heads/${config.branch}"
+            }
+        }
+        def commit = sh(returnStdout: true, script: 'git rev-parse HEAD').trim()
+        currentBuild.description += " | upgraded and pushed ${commit.take(12)}"
+    }
+    if (readFile('reports/upgrade.md').contains('Not applied')) {
+        unstable('Some newer versions were not applied: see reports/upgrade.md')
+    }
+}
+
+// The project's CI Gradle tasks in the androidCi image, mounts and arguments, with the network for new versions.
+def dependencyUpgradeVerify(Map config, String gradleDir) {
+    def cache = '/home/administrator/jenkins/android-cache'
+    def workspace = pwd()
+    def androidUserHome = "${workspace}/android-user-home"
+    def args = buildContainer.resourceArgs() + [
+        "--mount type=bind,src=${cache}/gradle,dst=/home/ubuntu/.gradle",
+        "--mount type=bind,src=${cache}/flutter-android-sdk,dst=/home/ubuntu/Android,readonly",
+        "--mount 'type=bind,src=/home/administrator/.android/debug.keystore,dst=${androidUserHome}/debug.keystore,readonly'"
+    ]
+    def gradleArgs = config.upgrade.gradleTasks + ['--continue', '--console=plain', '--no-daemon']
+    if (config.upgrade.maxWorkers != null) {
+        gradleArgs << "--max-workers=${config.upgrade.maxWorkers}"
+    }
+    if (config.upgrade.kotlinInProcess) {
+        gradleArgs << '-Pkotlin.compiler.execution.strategy=in-process'
+    }
+    def status = 1
+    docker.image(buildImages.android()).inside(args.join(' ')) {
+        withEnv([
+            'GRADLE_USER_HOME=/home/ubuntu/.gradle',
+            "ANDROID_USER_HOME=${androidUserHome}",
+            'NATIVE_ANDROID_GRADLE_ARGS=' + gradleArgs.join('\n')
+        ]) {
+            dir(gradleDir) {
+                status = sh(returnStatus: true,
+                        script: "#!/bin/bash\nset -o pipefail\nbash '${workspace}/tools/ci-gradle.sh' 2>&1 | tee '${workspace}/reports/verify.log'")
+            }
+        }
+    }
+    return status == 0
 }
 
 // Native Android: the project's Gradle directory in the Android image (or the project's own), with the Gradle cache

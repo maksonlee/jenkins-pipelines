@@ -110,6 +110,33 @@ class JobDefinitionTest(unittest.TestCase):
                         named = set(BRANCH.findall(other.read_text(encoding="utf-8")))
                         self.assertLessEqual(named, {branch}, f"{role} builds {named}")
 
+    def test_an_upgrading_dependency_job_runs_the_gradle_tasks_of_its_ci_job(self):
+        def settings(text):
+            tasks = re.search(r"gradleTasks: \[(.*?)\]", text, re.S)
+            workers = re.search(r"maxWorkers: (\d+)", text)
+            return (re.findall(r"'([^']+)'", tasks.group(1)) if tasks else None,
+                    workers.group(1) if workers else None, "kotlinInProcess: true" in text)
+
+        upgrading = set()
+        for folder, roles, repo, kind in entries():
+            if "dependencies" not in roles:
+                continue
+            text = (ROOT / "Jenkinsfile" / folder / "dependencies" / "Jenkinsfile").read_text(encoding="utf-8")
+            if "upgrade:" not in text:
+                continue
+            upgrading.add(repo)
+            with self.subTest(folder=folder):
+                # Upgrades are pushed to the branch, where the CI job (with its device tests) checks them again.
+                self.assertEqual(kind, "android")
+                self.assertIn("ci", roles)
+                ci = (ROOT / "Jenkinsfile" / folder / "ci" / "Jenkinsfile").read_text(encoding="utf-8")
+                self.assertIsNotNone(settings(ci)[0])
+                self.assertEqual(settings(text[text.index("upgrade:"):]), settings(ci))
+        # The apps with a version catalog and no dependency verification metadata.
+        self.assertEqual(upgrading, {
+            "beepbeep", "bluetoothfinder", "chinese-almanac", "cloud-cost-widgets", "float-level",
+            "headshot-maker-android", "ijing-learning", "learn-chess", "learn-go-board-game"})
+
     def test_the_dependencies_view_shows_exactly_the_dependency_reports(self):
         view = re.search(r"^listView\('dependencies'\) \{\n(.*?)^\}", DSL, re.M | re.S)
         self.assertIsNotNone(view)

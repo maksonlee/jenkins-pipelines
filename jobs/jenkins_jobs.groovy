@@ -49,7 +49,7 @@ def descriptions = [
     'web/ci'        : 'CI for maksonlee/%s: the repository\'s tests in a container without network access. Triggered by GitHub pushes.',
     'web/release'   : 'Manual release for maksonlee/%s: builds and smoke-tests a Linux release archive.',
     'flutter/release': 'Manual Google Play release for maksonlee/%s: release-branch commit only, quality gates, signed release AAB, then a manual approval before any Play access.',
-    'android/dependencies': 'Weekly report of newer library, plugin and Gradle versions for maksonlee/%s, from the Gradle Versions Plugin through an init script. Changes nothing; a newer version makes the build unstable.',
+    'android/dependencies': 'Weekly report of newer library, plugin and Gradle versions for maksonlee/%s, from the Gradle Versions Plugin through an init script; a newer version makes the build unstable. When the Jenkinsfile sets upgrade, the job applies the newer versions it can to the version catalog and Gradle wrapper, runs the CI Gradle tasks and pushes the change when they pass.',
     'flutter/dependencies': 'Weekly report of newer Dart packages (flutter pub outdated) and Android library, plugin and Gradle versions (Gradle Versions Plugin) for maksonlee/%s. Changes nothing; a newer version makes the build unstable.',
     'infra/ci'      : 'CI for maksonlee/%s: the unit tests and a syntax check of every playbook in a container without network access, reading no secret and connecting to no host. Polls the repository every ten minutes.',
     'infra/check'   : 'Weekly check of every host against maksonlee/%s main: the managed playbooks in check mode, without --diff. Nothing to change is a success; a host that differs makes the build unstable.',
@@ -130,7 +130,7 @@ standaloneJobs.each { standalone ->
 // One page with every app's dependency report. Like a job, the seed creates the view once and never updates it, so
 // edit it in Jenkins and keep this definition in step. The pattern picks up a new app's dependencies job by itself.
 listView('dependencies') {
-    description('Weekly dependency reports of the Android and Flutter apps. Yellow (unstable) means a newer version exists: open the build and read summary.md.')
+    description('Weekly dependency reports of the Android and Flutter apps. Yellow (unstable): newer versions that were not applied, listed in summary.md (and upgrade.md when the job upgrades). Red: the report or the upgrade failed and nothing was pushed.')
     recurse(true)
     jobs {
         regex('(android|flutter)/[^/]+/dependencies')

@@ -1,3 +1,16 @@
 @Library('jenkins-shared-lib') _
 
-dependencyUpdates(repo: 'chinese-almanac')
+// Weekly dependency report. The job applies the newer versions it can, runs the CI Gradle tasks of
+// ../ci/Jenkinsfile on the result and pushes the change when they pass.
+dependencyUpdates(
+    repo: 'chinese-almanac',
+    upgrade: [
+        gradleTasks: [
+            ':app:testDebugUnitTest',
+            ':app:lintDebug',
+            ':app:assembleDebug',
+            ':app:assembleDebugAndroidTest'
+        ],
+        kotlinInProcess: true
+    ]
+)

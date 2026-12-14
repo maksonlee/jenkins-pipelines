@@ -1,3 +1,19 @@
 @Library('jenkins-shared-lib') _
 
-dependencyUpdates(repo: 'learn-go-board-game')
+// Weekly dependency report. The job applies the newer versions it can, runs the CI Gradle tasks of
+// ../ci/Jenkinsfile on the result and pushes the change when they pass.
+dependencyUpdates(
+    repo: 'learn-go-board-game',
+    upgrade: [
+        gradleTasks: [
+            ':core:go:test',
+            ':core:lesson:test',
+            ':tools:content-validator:test',
+            ':tools:content-validator:run',
+            ':app:testDebugUnitTest',
+            ':app:lintDebug',
+            ':app:assembleDebug',
+            ':app:assembleDebugAndroidTest'
+        ]
+    ]
+)

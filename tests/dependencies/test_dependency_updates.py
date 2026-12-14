@@ -300,5 +300,241 @@ class SummaryTest(unittest.TestCase):
         self.assertIn("missing or unreadable", result.stderr)
 
 
+CATALOG = """# Versions shared by the app modules.
+[versions]
+agp = "9.3.1"
+kotlin = "2.4.21"   # Kotlin and its Compose compiler plugin
+ksp = "2.3.12"
+compose-bom = "2026.09.00"
+lifecycle = "2.11.0"
+okhttp = "5.1.0"
+
+[libraries]
+compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "compose-bom" }
+lifecycle-runtime = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
+lifecycle-viewmodel = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
+okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+okhttp-logging = { module = "com.squareup.okhttp3:logging-interceptor", version.ref = "okhttp" }
+junit = "junit:junit:4.13.1"
+truth = { module = "com.google.truth:truth", version = "1.4.4" }
+compose-ui = { module = "androidx.compose.ui:ui" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+"""
+
+WRAPPER = """distributionBase=GRADLE_USER_HOME
+distributionPath=wrapper/dists
+distributionSha256Sum=0000000000000000000000000000000000000000000000000000000000000000
+distributionUrl=https\\://services.gradle.org/distributions/gradle-9.1.0-bin.zip
+networkTimeout=10000
+"""
+
+KOTLIN_MARKER = ("org.jetbrains.kotlin.plugin.compose", "org.jetbrains.kotlin.plugin.compose.gradle.plugin")
+
+
+class UpgradeTest(unittest.TestCase):
+    """summarize.py, then upgrade.py, on a project's catalog and wrapper; AGP and Gradle lookups are local files."""
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.work = Path(work.name)
+        self.reports = self.work / "reports"
+        (self.reports / "gradle").mkdir(parents=True)
+        self.maven = self.work / "maven"
+        self.maven.mkdir()
+        self.distributions = self.work / "distributions"
+        self.distributions.mkdir()
+        self.project = self.work / "source"
+        (self.project / "gradle/wrapper").mkdir(parents=True)
+        self.catalog = self.project / "gradle/libs.versions.toml"
+        self.wrapper = self.project / "gradle/wrapper/gradle-wrapper.properties"
+        self.catalog.write_bytes(CATALOG.encode())
+        self.wrapper.write_bytes(WRAPPER.encode())
+
+    def upgrade(self, report):
+        (self.reports / "gradle/report.json").write_text(json.dumps(report))
+        summary = subprocess.run([sys.executable, "-I", str(RESOURCES / "summarize.py"), str(self.reports),
+                                  "--android-maven", self.maven.as_uri()], capture_output=True, text=True,
+                                 encoding="utf-8")
+        self.assertIn(summary.returncode, (0, 1), summary.stderr)
+        result = subprocess.run([sys.executable, "-I", str(RESOURCES / "upgrade.py"), str(self.reports),
+                                 str(self.project), "--repo-root", str(self.project),
+                                 "--gradle-distributions", self.distributions.as_uri()],
+                                capture_output=True, text=True, encoding="utf-8")
+        changed = (self.reports / "changed-files.txt").read_text(encoding="utf-8").split() \
+            if (self.reports / "changed-files.txt").exists() else None
+        return result, changed
+
+    def catalog_lines(self):
+        return self.catalog.read_bytes().decode().splitlines()
+
+    def test_applies_each_item_to_its_version_declaration_and_changes_nothing_else(self):
+        write_common_jar(self.maven, "32.5.3", "9.6.0")
+        self.wrapper.write_bytes(WRAPPER.replace("9.1.0", "9.6.0").encode())
+        result, changed = self.upgrade(gradle_report(outdated=[
+            (*AGP_MARKER, "9.3.1", "9.5.3"),
+            ("com.android.tools.lint", "lint-gradle", "32.3.1", "32.5.3"),
+            (*KOTLIN_MARKER, "2.4.21", "2.5.0"),
+            ("org.jetbrains.kotlin", "kotlin-stdlib", "2.4.21", "2.5.0"),
+            ("com.google.devtools.ksp", "com.google.devtools.ksp.gradle.plugin", "2.3.12", "2.3.15"),
+            ("androidx.compose", "compose-bom", "2026.09.00", "2026.12.00"),
+            ("androidx.lifecycle", "lifecycle-runtime-compose", "2.11.0", "2.11.1"),
+            ("androidx.lifecycle", "lifecycle-viewmodel-compose", "2.11.0", "2.11.1"),
+            ("junit", "junit", "4.13.1", "4.13.2"),
+            ("com.google.truth", "truth", "1.4.4", "1.4.5"),
+        ], running="9.6.0"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(changed, ["gradle/libs.versions.toml"])
+        expected = (CATALOG.replace('agp = "9.3.1"', 'agp = "9.5.3"')
+                    .replace('kotlin = "2.4.21"   #', 'kotlin = "2.5.0"   #')
+                    .replace('ksp = "2.3.12"', 'ksp = "2.3.15"')
+                    .replace('compose-bom = "2026.09.00"', 'compose-bom = "2026.12.00"')
+                    .replace('lifecycle = "2.11.0"', 'lifecycle = "2.11.1"')
+                    .replace('"junit:junit:4.13.1"', '"junit:junit:4.13.2"')
+                    .replace('version = "1.4.4"', 'version = "1.4.5"'))
+        self.assertEqual(self.catalog.read_bytes().decode(), expected)
+        self.assertEqual(self.wrapper.read_bytes().decode(), WRAPPER.replace("9.1.0", "9.6.0"))
+        self.assertNotIn("Not applied", result.stdout)
+        self.assertIn("- AGP 9.3.1 -> 9.5.3\n", result.stdout)
+        message = (self.reports / "commit-message.txt").read_text(encoding="utf-8")
+        self.assertTrue(message.startswith("build: update dependencies from the weekly report\n\n- AGP 9.3.1 -> 9.5.3\n"))
+
+    def test_a_version_ref_shared_with_an_up_to_date_library_is_not_changed(self):
+        result, changed = self.upgrade(gradle_report(
+            outdated=[("com.squareup.okhttp3", "okhttp", "5.1.0", "5.2.0")],
+            current=[("com.squareup.okhttp3", "logging-interceptor", "5.1.0")]))
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertEqual(changed, [])
+        self.assertEqual(self.catalog.read_bytes().decode(), CATALOG)
+        self.assertIn("version.ref okhttp is shared with com.squareup.okhttp3:logging-interceptor", result.stdout)
+        self.assertIn("Applied:\n\n- Nothing.", result.stdout)
+
+    def test_a_dependency_without_a_version_in_the_catalog_is_left_in_the_report(self):
+        result, changed = self.upgrade(gradle_report(outdated=[
+            ("com.github.triplet.play", "com.github.triplet.play.gradle.plugin", "4.0.0", "4.1.2"),
+            ("androidx.compose.ui", "ui", "1.10.0", "1.11.0"),
+            ("com.google.truth", "truth", "1.4.4", "1.4.5"),
+        ]))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(changed, ["gradle/libs.versions.toml"])
+        self.assertIn('truth = { module = "com.google.truth:truth", version = "1.4.5" }', self.catalog_lines())
+        self.assertIn("com.github.triplet.play.gradle.plugin has no version to change in the catalog", result.stdout)
+        self.assertIn("androidx.compose.ui:ui has no version to change in the catalog", result.stdout)
+
+    def test_the_wrapper_follows_agp_with_its_checksum(self):
+        write_common_jar(self.maven, "32.5.3", "9.6.0")
+        (self.distributions / "gradle-9.6.0-bin.zip.sha256").write_text("ab" * 32 + "\n")
+        result, changed = self.upgrade(gradle_report(outdated=[(*AGP_MARKER, "9.3.1", "9.5.3")],
+                                                     running="9.1.0", gradle_update="9.9.4"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(changed, ["gradle/libs.versions.toml", "gradle/wrapper/gradle-wrapper.properties"])
+        self.assertEqual(self.wrapper.read_bytes().decode(), WRAPPER
+                         .replace("gradle-9.1.0-bin.zip", "gradle-9.6.0-bin.zip").replace("0" * 64, "ab" * 32))
+        self.assertIn("- Gradle wrapper 9.1.0 -> 9.6.0 (needed by AGP 9.5.3)", result.stdout)
+
+    def test_agp_stays_when_the_wrapper_checksum_cannot_be_read(self):
+        write_common_jar(self.maven, "32.5.3", "9.6.0")
+        result, changed = self.upgrade(gradle_report(outdated=[
+            (*AGP_MARKER, "9.3.1", "9.5.3"),
+            ("com.google.truth", "truth", "1.4.4", "1.4.5"),
+        ], running="9.1.0"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(changed, ["gradle/libs.versions.toml"])
+        self.assertIn('agp = "9.3.1"', self.catalog_lines())
+        self.assertEqual(self.wrapper.read_bytes().decode(), WRAPPER)
+        self.assertIn("AGP 9.3.1 -> 9.5.3: the checksum of Gradle 9.6.0 could not be read", result.stdout)
+
+    def test_agp_stays_when_the_gradle_it_needs_is_unknown(self):
+        result, changed = self.upgrade(gradle_report(outdated=[(*AGP_MARKER, "9.3.1", "9.5.3")]))
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertEqual(self.catalog.read_bytes().decode(), CATALOG)
+        self.assertIn("AGP 9.3.1 -> 9.5.3: the Gradle version it needs is unknown", result.stdout)
+
+    def test_windows_line_endings_are_kept(self):
+        self.catalog.write_bytes(CATALOG.replace("\n", "\r\n").encode())
+        result, changed = self.upgrade(gradle_report(outdated=[("com.google.truth", "truth", "1.4.4", "1.4.5")]))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        text = self.catalog.read_bytes().decode()
+        self.assertEqual(text, CATALOG.replace('version = "1.4.4"', 'version = "1.4.5"').replace("\n", "\r\n"))
+
+    def test_a_project_without_a_catalog_changes_nothing(self):
+        self.catalog.unlink()
+        result, changed = self.upgrade(gradle_report(outdated=[("com.google.truth", "truth", "1.4.4", "1.4.5")]))
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertEqual(changed, [])
+        self.assertIn("the project has no gradle/libs.versions.toml", result.stdout)
+
+
+class CommitTest(unittest.TestCase):
+    """commit.sh commits exactly the files upgrade.py changed, as Jenkins, or nothing."""
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.repo = Path(work.name) / "source"
+        self.reports = Path(work.name) / "reports"
+        self.reports.mkdir()
+        (self.repo / "gradle").mkdir(parents=True)
+        (self.repo / "gradle/libs.versions.toml").write_text('[versions]\nagp = "9.3.1"\n')
+        (self.repo / "README.md").write_text("App\n")
+        self.git("init", "-q", "-b", "main")
+        self.git("add", ".")
+        self.git("-c", "user.name=Someone", "-c", "user.email=someone@example.com", "commit", "-q", "-m", "init")
+        (self.reports / "commit-message.txt").write_text("build: update dependencies from the weekly report\n\n"
+                                                         "- AGP 9.3.1 -> 9.5.3\n")
+        (self.reports / "changed-files.txt").write_text("gradle/libs.versions.toml\n")
+        (self.repo / "gradle/libs.versions.toml").write_text('[versions]\nagp = "9.5.3"\n')
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True, check=True).stdout
+
+    def commit(self):
+        env = dict(os.environ, DEPENDENCY_REPORT_DIR=str(self.reports))
+        return subprocess.run([BASH, str(RESOURCES / "commit.sh")], cwd=self.repo, env=env, capture_output=True,
+                              text=True)
+
+    def test_commits_the_changed_files_as_jenkins(self):
+        result = self.commit()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.git("log", "-1", "--format=%an <%ae>%n%B").strip(),
+                         "Jenkins <jenkins@jenkins.maksonlee.com>\n"
+                         "build: update dependencies from the weekly report\n\n- AGP 9.3.1 -> 9.5.3")
+        self.assertEqual(self.git("show", "--name-only", "--format=", "HEAD").split(), ["gradle/libs.versions.toml"])
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertIn("agp", (self.reports / "upgrade.diff").read_text())
+
+    def test_another_tracked_change_stops_the_commit(self):
+        (self.repo / "README.md").write_text("Changed by a build step\n")
+        result = self.commit()
+        self.assertEqual(result.returncode, 4)
+        self.assertIn("differ from the files the upgrade changed", result.stderr)
+        self.assertEqual(self.git("rev-list", "--count", "HEAD").strip(), "1")
+
+
+class UpgradeStepTest(unittest.TestCase):
+    """The order in vars/dependencyUpdates.groovy: verify, then commit, then a plain push."""
+
+    STEP = (ROOT / "vars/dependencyUpdates.groovy").read_text(encoding="utf-8")
+
+    def test_pushes_only_after_the_tests_and_the_commit_and_never_forces(self):
+        body = self.STEP[self.STEP.index("def dependencyUpgrade(Map config)"):self.STEP.index("def dependencyUpgradeVerify(")]
+        verify, commit, push = (body.index("dependencyUpgradeVerify(config"), body.index("tools/commit.sh"),
+                                body.index("git push origin HEAD:refs/heads/${config.branch}"))
+        self.assertLess(verify, commit)
+        self.assertLess(commit, push)
+        self.assertIn("error('The upgraded build or tests failed", body[verify:commit])
+        for forced in ("--force", "-f ", "+HEAD", "--mirror"):
+            self.assertNotIn(forced, self.STEP)
+        self.assertEqual(self.STEP.count("git push"), 1)
+
+    def test_runs_the_ci_gradle_script(self):
+        self.assertIn("libraryResource('android/ci/gradle.sh')", self.STEP)
+        self.assertTrue((ROOT / "resources/android/ci/gradle.sh").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

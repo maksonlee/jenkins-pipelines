@@ -1,9 +1,10 @@
 """Summarize one dependencyUpdates run for the Jenkins build: the Gradle Versions Plugin's JSON report
 (<reports>/gradle/report.json) and, for a Flutter app, `flutter pub outdated --json` (<reports>/pub-outdated.json).
 
-Writes <reports>/summary.md and <reports>/description.txt (one line for the build description) and prints the
-summary. Exit status: 0 when nothing is out of date, 1 when a newer version exists (the build becomes unstable),
-2 when a report is missing or unreadable. Versions the plugin could not look up are listed but change nothing.
+Writes <reports>/summary.md, <reports>/description.txt (one line for the build description) and
+<reports>/updates.json (the counted Gradle items and the AGP decision, read by upgrade.py) and prints the summary.
+Exit status: 0 when nothing is out of date, 1 when a newer version exists (the build becomes unstable), 2 when a
+report is missing or unreadable. Versions the plugin could not look up are listed but change nothing.
 
 Each item is one decision. Artifacts that change together count once: everything the Android Gradle plugin (AGP)
 resolves (com.android.tools*, the com.android.* plugin markers, com.google.testing.platform), the Kotlin artifacts and
@@ -137,8 +138,13 @@ def gradle_for_agp(agp, maven):
         return None, f"com.android.tools:common:{tools}: {error}"
 
 
+def member(entry):
+    return {"group": entry.get("group"), "name": entry.get("name"), "version": entry.get("version"),
+            "newest": newest(entry)}
+
+
 def gradle_section(report, flutter, maven):
-    """Return (items, own lines, Flutter plugin lines, notes, AGP change or None)."""
+    """Return (items, own lines, Flutter plugin lines, notes, AGP change or None, updates for upgrade.py)."""
     running = ((report.get("gradle") or {}).get("running") or {}).get("version") or "?"
     groups, plugin_lines = {}, []
     for entry in sorted((report.get("outdated") or {}).get("dependencies") or [], key=coordinate):
@@ -151,6 +157,8 @@ def gradle_section(report, flutter, maven):
         groups.setdefault(key, []).append((entry, line))
 
     notes, lines, items, agp_change = [], [], 0, None
+    updates = {"running_gradle": running, "agp": None, "items": [], "up_to_date": sorted(
+        coordinate(entry) for entry in (report.get("current") or {}).get("dependencies") or [])}
     agp = [entry for entry, _ in groups.get("AGP", []) if is_agp(entry)]
     if "AGP" in groups and not agp:
         members = groups.pop("AGP")
@@ -159,11 +167,14 @@ def gradle_section(report, flutter, maven):
     for key in [k for k in FAMILY_ORDER if k in groups] + sorted(k for k in groups if k not in FAMILY_ORDER):
         members = groups[key]
         items += 1
+        updates["items"].append({"family": key if key in FAMILY_ORDER else None,
+                                 "members": [member(entry) for entry, _ in members]})
         if key == "AGP":
             current = max((entry.get("version") for entry in agp), key=version_key)
             target = max((newest(entry) for entry in agp), key=version_key)
             agp_change = {"from": current, "to": target, "gradle": None}
             needed, reason = gradle_for_agp(target, maven)
+            updates["agp"] = {"from": current, "to": target, "gradle": needed}
             if needed is None:
                 gradle = f"the Gradle version it needs could not be read ({reason})"
             elif running != "?" and version_key(running) >= version_key(needed):
@@ -172,16 +183,20 @@ def gradle_section(report, flutter, maven):
                 gradle = f"needs Gradle {needed}; raise the wrapper from {running}"
                 agp_change["gradle"] = (running, needed)
             lines.append(f"- AGP {current} -> {target} ({gradle})")
+            updates["items"][-1]["line"] = f"AGP {current} -> {target}"
         elif key in FAMILY_ORDER:
             pair = Counter((entry.get("version"), newest(entry)) for entry, _ in members).most_common(1)[0][0]
             lines.append(f"- {key} {pair[0]} -> {pair[1]}")
+            updates["items"][-1]["line"] = f"{key} {pair[0]} -> {pair[1]}"
         elif len(members) == 1:
             lines.append(f"- {members[0][1]}")
+            updates["items"][-1]["line"] = members[0][1]
             continue
         else:
             group, version, latest = key
             names = ", ".join(entry.get("name") for entry, _ in members)
             lines.append(f"- {group}: {names} {version} -> {latest}")
+            updates["items"][-1]["line"] = f"{group}: {names} {version} -> {latest}"
             continue
         lines += [f"    - {line}" for _, line in members]
 
@@ -196,7 +211,7 @@ def gradle_section(report, flutter, maven):
     for entry in sorted(unresolved, key=coordinate):
         if entry not in engine:
             notes.append(f"- {coordinate(entry)} {entry.get('version')}: the newest version could not be looked up")
-    return items, lines, plugin_lines, notes, agp_change
+    return items, lines, plugin_lines, notes, agp_change, updates
 
 
 def pub_section(report):
@@ -239,7 +254,7 @@ def main(argv):
         print(f"dependency report missing or unreadable: {error}", file=sys.stderr)
         return 2
 
-    items, gradle_lines, plugin_lines, notes, agp = gradle_section(gradle_report, flutter, args.android_maven)
+    items, gradle_lines, plugin_lines, notes, agp, updates = gradle_section(gradle_report, flutter, args.android_maven)
     found = items
     out = ["# Dependency updates", ""]
     described = []
@@ -270,6 +285,7 @@ def main(argv):
     (reports / "summary.md").write_text(summary, encoding="utf-8")
     description = ("Updates: " + ", ".join(described)) if described else "Up to date"
     (reports / "description.txt").write_text(description + "\n", encoding="utf-8")
+    (reports / "updates.json").write_text(json.dumps(updates, indent=1) + "\n", encoding="utf-8")
     print(summary, end="")
     return 1 if found else 0
 

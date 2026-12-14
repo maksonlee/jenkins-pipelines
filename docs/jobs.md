@@ -11,7 +11,7 @@ project.
 | `android/<repo>/release` | manual | `androidRelease`: tests, signed AAB, verification, approval, Google Play upload. |
 | `flutter/<repo>/ci` | GitHub push | `flutterCi`: quality gates and a debug AAB uploaded to Artifactory snapshots. |
 | `flutter/<repo>/release` | manual | `flutterRelease`: quality gates, signed AAB, approval, Google Play upload. |
-| `android/<repo>/dependencies` | weekly | `dependencyUpdates`: newer libraries and plugins, and the Gradle version a newer AGP needs. Changes nothing. |
+| `android/<repo>/dependencies` | weekly | `dependencyUpdates`: newer libraries and plugins, and the Gradle version a newer AGP needs. With `upgrade`, applies them, runs the CI Gradle tasks and pushes when they pass. |
 | `flutter/<repo>/dependencies` | weekly | `dependencyUpdates(flutter: true)`: newer Dart packages too. Changes nothing. |
 | `web/<repo>/ci` | GitHub push | The project's own Jenkinsfile: its tests in a container without network access. |
 | `web/<repo>/deploy` | manual | `staticSiteDeploy` for a static site, or the project's own Jenkinsfile: verify-only, stage-only, activate-production. |
@@ -201,8 +201,8 @@ Production state and backup contents stay on the origin.
 Every Android and Flutter app has `<type>/<repo>/dependencies`, which runs early on Saturday morning (`H H(1-5) * * 6`)
 and can be started by hand. The `dependencyUpdates` step (`vars/dependencyUpdates.groovy`, scripts in
 `resources/dependencies/`) checks out the branch the project's CI builds and lists what is newer than the versions the
-project uses. It changes no file of the project, commits nothing, builds and uploads nothing, and reads no credential
-besides the checkout key.
+project uses. Without `upgrade` it changes no file of the project, commits nothing, builds and uploads nothing, and
+reads no credential besides the checkout key; with it, see **Upgrade** below.
 
 - **Gradle.** `versions.init.gradle.kts`, passed with `-I` for that run only, applies the Gradle Versions Plugin
   (0.67.0; change the version there) and leaves pre-releases out. It does that in the init script and not with
@@ -233,6 +233,26 @@ besides the checkout key.
   version needs and says to raise the wrapper only when the wrapper is older; a newer one is left alone. The version is
   `SdkConstants.GRADLE_LATEST_VERSION` in `com.android.tools:common` from Google's Maven repository, whose version is
   AGP's plus 23.0.0 (AGP 9.5.3: 32.5.3, Gradle 9.6.0). If it cannot be read, the item says so and still counts.
+- **Upgrade.** A native Android app whose Jenkinsfile sets `upgrade: [gradleTasks: ..., maxWorkers: ...,
+  kotlinInProcess: ...]` (the values of its `ci` Jenkinsfile; `tests/test_jobs.py` keeps them equal) also applies the
+  report: beepbeep, bluetoothfinder, chinese-almanac, cloud-cost-widgets, float-level, headshot-maker-android,
+  ijing-learning, learn-chess and learn-go-board-game. `summarize.py` writes the counted items to
+  `reports/updates.json`, and `upgrade.py` changes their versions in `gradle/libs.versions.toml`: the `[versions]`
+  entry a library or plugin refers to, or its own version. For AGP, Kotlin and KSP it changes the declared plugin or
+  library, and the rest of the family follows. A `version.ref` that another library in the report uses with another
+  version, or that an up-to-date library uses, stays. When AGP's new version needs a newer Gradle, the wrapper's
+  `distributionUrl` and, where present, `distributionSha256Sum` (from services.gradle.org) follow, as Android Studio
+  does; if that is not possible, AGP stays too. Documentation is not changed. The job then runs the CI Gradle tasks
+  (`resources/android/ci/gradle.sh`, in the image and mounts of `androidCi`, with the network) and, only when they pass,
+  `commit.sh` commits exactly the changed files as `Jenkins <jenkins@jenkins.maksonlee.com>` with a
+  `build: update dependencies from the weekly report` message listing the items, and the job pushes it to the branch
+  with `vault-github-ssh`. The push is a plain fast-forward: if the branch moved during the run it is refused and the
+  next run tries again. The push starts the project's CI job, which also runs the device tests. Result: up to date or
+  everything applied and pushed is a success; items that could not be applied (`reports/upgrade.md` says why) leave
+  the build unstable, also after a push; a failed build, test, commit or push fails it and pushes nothing
+  (`reports/verify.log`, `upgrade.diff`). The timeout is 90 minutes. Apps without a catalog (taiwan-weather,
+  taiwandrive), with dependency verification metadata (gst-stream-wall, termstay, veil-android), without a CI job
+  (phone-activity-observer) and the Flutter apps only report.
 - **Overview.** The list view `dependencies` (`/view/dependencies/`) shows every report job on one page, with its
   state, last success, last failure and duration. It takes in the jobs whose full name matches
   `(android|flutter)/<repo>/dependencies`, so a new app's job appears there without a change to the view.
