@@ -203,7 +203,7 @@ class AndroidReleaseContractTest(unittest.TestCase):
         jobs = ROOT / "Jenkinsfile/android"
         ijing = (jobs / "ijing-learning/release/Jenkinsfile").read_text(encoding="utf-8")
         almanac = (jobs / "chinese-almanac/release/Jenkinsfile").read_text(encoding="utf-8")
-        self.assertIn("releaseStatuses: ['draft']", ijing)
+        self.assertIn("releaseStatuses: ['completed', 'draft']", ijing)
         self.assertIn("defaultListingStatuses: ['draft', 'completed']", ijing)
         self.assertNotIn("defaultListingStatuses", almanac)
         self.assertIn("choice(name: 'PLAY_RELEASE_STATUS', choices: config.releaseStatuses,", STEP)

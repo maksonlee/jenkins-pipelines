@@ -5,8 +5,10 @@ androidRelease(
     branch: 'main',
     packageName: 'com.maksonlee.ijinglearning',
     tracks: ['internal'],
-    releaseStatuses: ['draft'],
+    releaseStatuses: ['completed', 'draft'],
     saveDefaultListing: true,
     defaultListingStatuses: ['draft', 'completed'],
-    verifyUploadCertificate: true
+    verifyUploadCertificate: true,
+    publishListingsWithRelease: true,
+    verifyInternalUpdate: true
 )
