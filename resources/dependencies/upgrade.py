@@ -11,11 +11,17 @@ changed only when every coordinate that uses it and that the report lists is out
 AGP is not changed when the Gradle version it needs is unknown or the wrapper cannot follow it. Documentation is not
 changed: version numbers there may be records of an earlier state.
 
+The items that can be applied are numbered from 0 in <reports>/upgrade-units.txt (number, tab, item). By default all
+of them are applied to the files as they are; --units 0,2 applies only those, and --failed 1 lists item 1 as one the
+build or tests failed with. The job calls it again on the original files for each attempt, and the plan is the same
+each time.
+
 Writes <reports>/upgrade.md, <reports>/changed-files.txt (paths from the repository root, which is <gradle-dir>'s
 git top level given as --repo-root) and <reports>/commit-message.txt, and prints the summary. Exit status: 0 when a
 file changed, 3 when nothing could be applied, 2 on a usage or input error.
 
-Usage: python3 -I upgrade.py <reports> <gradle-dir> [--repo-root DIR] [--gradle-distributions URL]
+Usage: python3 -I upgrade.py <reports> <gradle-dir> [--repo-root DIR] [--units N,...] [--failed N,...]
+       [--gradle-distributions URL]
 """
 
 import argparse
@@ -124,11 +130,11 @@ def version_key(version):
 
 
 def plan_catalog(catalog, updates):
-    """Return (changes {place: (old, new)}, applied item lines, not applied lines)."""
+    """Return (units [{"line", "changes": {place: (old, new)}, "family"}], not applied lines)."""
     outdated = {f"{m['group']}:{m['name']}": m for item in updates["items"] for m in item["members"]}
     up_to_date = set(updates.get("up_to_date") or [])
     agp = updates.get("agp") or {}
-    changes, applied, skipped = {}, [], []
+    units, skipped = [], []
     for item in updates["items"]:
         line = item.get("line") or ", ".join(f"{m['group']}:{m['name']}" for m in item["members"])
         if item.get("family") == "AGP" and not agp.get("gradle"):
@@ -159,10 +165,9 @@ def plan_catalog(catalog, updates):
         if reasons or not wanted:
             skipped.append(f"{line}: " + ("; ".join(reasons) if reasons else "nothing declared in the catalog"))
             continue
-        for place, new in wanted.items():
-            changes[place] = (catalog.current(place), new)
-        applied.append(line)
-    return changes, applied, skipped
+        units.append({"line": line, "family": item.get("family"),
+                      "changes": {place: (catalog.current(place), new) for place, new in wanted.items()}})
+    return units, skipped
 
 
 def gradle_sha256(version, kind, base):
@@ -193,62 +198,87 @@ def plan_wrapper(text, needed, base):
     return new, f"Gradle wrapper {running} -> {needed}", None
 
 
+def numbers(text):
+    return [int(part) for part in text.split(",") if part != ""] if text else []
+
+
 def main(argv):
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("reports", type=Path)
     parser.add_argument("gradle_dir", type=Path)
     parser.add_argument("--repo-root", type=Path)
+    parser.add_argument("--units")
+    parser.add_argument("--failed")
     parser.add_argument("--gradle-distributions", default=GRADLE_DISTRIBUTIONS)
     try:
         args = parser.parse_args(argv[1:])
+        selected, failed = numbers(args.units), numbers(args.failed)
         updates = json.loads((args.reports / "updates.json").read_text(encoding="utf-8"))
         catalog_path = args.gradle_dir / CATALOG
         # Bytes in and out, so the files keep their line endings.
         catalog = Catalog(catalog_path.read_bytes().decode("utf-8")) if catalog_path.is_file() else None
     except SystemExit:
-        print(__doc__.strip().splitlines()[-1], file=sys.stderr)
+        print(__doc__.strip().splitlines()[-2], file=sys.stderr)
         return 2
     except (OSError, ValueError) as error:
         print(f"upgrade input missing or unreadable: {error}", file=sys.stderr)
         return 2
     root = (args.repo_root or args.gradle_dir).resolve()
+    wrapper_path = args.gradle_dir / WRAPPER
 
-    changed, applied, skipped = [], [], []
+    units, skipped = [], []
     if catalog is None:
         skipped += [f"{item.get('line')}: the project has no {CATALOG.as_posix()}" for item in updates["items"]]
     else:
-        changes, applied, skipped = plan_catalog(catalog, updates)
+        units, skipped = plan_catalog(catalog, updates)
         agp = updates.get("agp") or {}
-        agp_line = f"AGP {agp.get('from')} -> {agp.get('to')}"
-        if agp_line in applied:
-            wrapper_path = args.gradle_dir / WRAPPER
+        for unit in [unit for unit in units if unit["family"] == "AGP"]:
             text = wrapper_path.read_bytes().decode("utf-8") if wrapper_path.is_file() else ""
             new_text, wrapper_line, reason = plan_wrapper(text, agp["gradle"], args.gradle_distributions)
             if reason:
-                applied.remove(agp_line)
-                skipped.append(f"{agp_line}: {reason}")
-                agp_places = {catalog.location(f"{m['group']}:{m['name']}") for item in updates["items"]
-                              if item.get("family") == "AGP" for m in item["members"]}
-                changes = {place: value for place, value in changes.items() if place not in agp_places}
+                units.remove(unit)
+                skipped.append(f"{unit['line']}: {reason}")
             elif new_text:
-                wrapper_path.write_bytes(new_text.encode("utf-8"))
-                changed.append(wrapper_path)
-                applied.append(wrapper_line + f" (needed by AGP {agp['to']})")
-        if changes:
-            for place, (old, new) in sorted(changes.items(), key=str):
-                catalog.set(place, old, new)
-            reread = Catalog(catalog.text)
-            for place, (_, new) in changes.items():
-                if reread.current(place) != new:
-                    print(f"catalog edit of {place} did not take", file=sys.stderr)
-                    return 2
-            catalog_path.write_bytes(catalog.text.encode("utf-8"))
-            changed.insert(0, catalog_path)
+                unit["wrapper"] = (new_text, f"{wrapper_line} (needed by AGP {agp['to']})")
+    (args.reports / "upgrade-units.txt").write_text(
+        "".join(f"{number}\t{unit['line']}\n" for number, unit in enumerate(units)), encoding="utf-8")
+    if args.units is None:
+        selected = list(range(len(units)))
+    if any(number not in range(len(units)) for number in selected + failed) or set(selected) & set(failed):
+        print(f"--units/--failed must name different items from 0 to {len(units) - 1}", file=sys.stderr)
+        return 2
+
+    changed, applied, changes = [], [], {}
+    for number in selected:
+        unit = units[number]
+        for place, value in unit["changes"].items():
+            if changes.setdefault(place, value) != value:
+                print(f"items change {place} to different versions", file=sys.stderr)
+                return 2
+        applied.append(unit["line"])
+        if unit.get("wrapper"):
+            wrapper_path.write_bytes(unit["wrapper"][0].encode("utf-8"))
+            changed.append(wrapper_path)
+            applied.append(unit["wrapper"][1])
+    if changes:
+        for place, (old, new) in sorted(changes.items(), key=str):
+            catalog.set(place, old, new)
+        reread = Catalog(catalog.text)
+        for place, (_, new) in changes.items():
+            if reread.current(place) != new:
+                print(f"catalog edit of {place} did not take", file=sys.stderr)
+                return 2
+        catalog_path.write_bytes(catalog.text.encode("utf-8"))
+        changed.insert(0, catalog_path)
+    skipped = [f"{units[number]['line']}: the build or tests failed with it" for number in failed] + skipped
+    untried = [units[number]["line"] for number in range(len(units)) if number not in selected + failed]
 
     out = ["# Automatic upgrade", ""]
     out += ["Applied:", ""] + ([f"- {line}" for line in applied] or ["- Nothing."]) + [""]
     if skipped:
         out += ["Not applied (still in the report):", ""] + [f"- {line}" for line in skipped] + [""]
+    if untried:
+        out += ["Not in this attempt:", ""] + [f"- {line}" for line in untried] + [""]
     summary = "\n".join(out)
     (args.reports / "upgrade.md").write_text(summary, encoding="utf-8")
     (args.reports / "changed-files.txt").write_text(

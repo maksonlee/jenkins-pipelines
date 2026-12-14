@@ -13,8 +13,9 @@
 // With upgrade, the job then applies the report to gradle/libs.versions.toml and the Gradle wrapper (upgrade.py),
 // runs the project's CI Gradle tasks (the same gradleTasks, maxWorkers and kotlinInProcess as its androidCi job) and,
 // when they pass, commits the changed files as Jenkins and pushes them to the branch, where the project's CI runs.
-// Nothing is pushed when the build or tests fail, and a push that is not a fast-forward is refused. Nothing is signed
-// or uploaded. See docs/jobs.md.
+// When they fail, the items are tried one at a time, each on top of those that passed, and the last set that passed is
+// pushed. Nothing is pushed that the tasks did not pass with, and a push that is not a fast-forward is refused. Nothing
+// is signed or uploaded. See docs/jobs.md.
 
 def call(Map cfg) {
     def config = dependencyUpdatesConfig(cfg)
@@ -27,7 +28,7 @@ def call(Map cfg) {
             timestamps()
             disableConcurrentBuilds()
             skipDefaultCheckout()
-            timeout(time: 90, unit: 'MINUTES')
+            timeout(time: 180, unit: 'MINUTES')
             buildDiscarder(logRotator(numToKeepStr: '26', artifactNumToKeepStr: '26'))
         }
 
@@ -158,12 +159,18 @@ def dependencyUpdatesConfig(Map cfg) {
     return config
 }
 
-// Apply the report, run the project's CI Gradle tasks on the result and, when they pass, commit and push.
+// Apply the report, run the project's CI Gradle tasks on the result and, when they pass, commit and push. When they
+// fail with every item, each item is tried on top of the ones that passed, and the last set that passed is committed.
 def dependencyUpgrade(Map config) {
     def workspace = pwd()
     def gradleDir = config.gradleDir == '.' ? 'source' : "source/${config.gradleDir}"
-    def prepared = sh(returnStatus: true,
-            script: "python3 -I tools/upgrade.py reports '${gradleDir}' --repo-root source")
+    // Every attempt starts from the checked-out files.
+    def apply = { String options ->
+        sh 'git -C source checkout --quiet -- .'
+        return sh(returnStatus: true,
+                script: "python3 -I tools/upgrade.py reports '${gradleDir}' --repo-root source ${options}")
+    }
+    def prepared = apply('')
     if (prepared == 3) {
         currentBuild.description += ' | nothing could be upgraded automatically'
         unstable('Newer versions are available, but none could be applied automatically: see reports/upgrade.md')
@@ -172,9 +179,33 @@ def dependencyUpgrade(Map config) {
     if (prepared != 0) {
         error('The upgrade could not be prepared: see the log above')
     }
-    if (!dependencyUpgradeVerify(config, gradleDir)) {
-        currentBuild.description += ' | the upgraded build or tests failed, nothing pushed'
-        error('The upgraded build or tests failed, so nothing was committed: see reports/verify.log')
+    def count = readFile('reports/upgrade-units.txt').readLines().size()
+    if (!dependencyUpgradeVerify(config, gradleDir, 'all')) {
+        def kept = []
+        def failed = []
+        for (int i = 0; i < count; i++) {
+            // With every earlier item kept, adding the last one repeats the attempt that just failed.
+            if (count == 1 || (i == count - 1 && kept.size() == count - 1)) {
+                failed << i
+                continue
+            }
+            if (apply("--units ${(kept + [i]).join(',')}") != 0) {
+                error('The upgrade could not be prepared: see the log above')
+            }
+            if (dependencyUpgradeVerify(config, gradleDir, "item-${i}")) {
+                kept << i
+            } else {
+                failed << i
+            }
+        }
+        def last = apply("--units=${kept.join(',')} --failed ${failed.join(',')}")
+        if (!kept) {
+            currentBuild.description += ' | the build or tests failed with every update, nothing pushed'
+            error('The build or tests failed with every update, so nothing was committed: see reports/upgrade.md')
+        }
+        if (last != 0) {
+            error('The upgrade could not be prepared: see the log above')
+        }
     }
     dir('source') {
         withEnv(["DEPENDENCY_REPORT_DIR=${workspace}/reports"]) {
@@ -194,7 +225,7 @@ def dependencyUpgrade(Map config) {
 }
 
 // The project's CI Gradle tasks in the androidCi image, mounts and arguments, with the network for new versions.
-def dependencyUpgradeVerify(Map config, String gradleDir) {
+def dependencyUpgradeVerify(Map config, String gradleDir, String attempt) {
     def cache = '/home/administrator/jenkins/android-cache'
     def workspace = pwd()
     def androidUserHome = "${workspace}/android-user-home"
@@ -219,7 +250,7 @@ def dependencyUpgradeVerify(Map config, String gradleDir) {
         ]) {
             dir(gradleDir) {
                 status = sh(returnStatus: true,
-                        script: "#!/bin/bash\nset -o pipefail\nbash '${workspace}/tools/ci-gradle.sh' 2>&1 | tee '${workspace}/reports/verify.log'")
+                        script: "#!/bin/bash\nset -o pipefail\nbash '${workspace}/tools/ci-gradle.sh' 2>&1 | tee '${workspace}/reports/verify-${attempt}.log'")
             }
         }
     }

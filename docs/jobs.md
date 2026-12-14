@@ -243,15 +243,19 @@ reads no credential besides the checkout key; with it, see **Upgrade** below.
   version, or that an up-to-date library uses, stays. When AGP's new version needs a newer Gradle, the wrapper's
   `distributionUrl` and, where present, `distributionSha256Sum` (from services.gradle.org) follow, as Android Studio
   does; if that is not possible, AGP stays too. Documentation is not changed. The job then runs the CI Gradle tasks
-  (`resources/android/ci/gradle.sh`, in the image and mounts of `androidCi`, with the network) and, only when they pass,
-  `commit.sh` commits exactly the changed files as `Jenkins <jenkins@jenkins.maksonlee.com>` with a
-  `build: update dependencies from the weekly report` message listing the items, and the job pushes it to the branch
-  with `vault-github-ssh`. The push is a plain fast-forward: if the branch moved during the run it is refused and the
-  next run tries again. The push starts the project's CI job, which also runs the device tests. Result: up to date or
-  everything applied and pushed is a success; items that could not be applied (`reports/upgrade.md` says why) leave
-  the build unstable, also after a push; a failed build, test, commit or push fails it and pushes nothing
-  (`reports/verify.log`, `upgrade.diff`). The timeout is 90 minutes. Apps without a catalog (taiwan-weather,
-  taiwandrive), with dependency verification metadata (gst-stream-wall, termstay, veil-android), without a CI job
+  (`resources/android/ci/gradle.sh`, in the image and mounts of `androidCi`, with the network). When they fail, it
+  tries the items one at a time, in the order of the report (AGP, Kotlin, KSP, then the others), each on top of the
+  items that passed, so one update that needs other work (a higher `compileSdk`, for example) does not hold back the
+  rest; `upgrade-units.txt` numbers the items and `verify-<attempt>.log` keeps each attempt. Only a set of items the
+  tasks passed with is committed: `commit.sh` commits exactly the changed files as `Jenkins
+  <jenkins@jenkins.maksonlee.com>` with a `build: update dependencies from the weekly report` message listing the
+  items, and the job pushes it to the branch with `vault-github-ssh`. The push is a plain fast-forward: if the branch
+  moved during the run it is refused and the next run tries again. The push starts the project's CI job, which also
+  runs the device tests. Result: up to date or everything applied and pushed is a success; items that could not be
+  applied (`reports/upgrade.md` says why) leave the build unstable, also after a push, and so do items the tasks
+  failed with; when they fail with every item, or the commit or push fails, the build fails and nothing is pushed. The
+  diff is in `upgrade.diff`. The timeout is 180 minutes. Apps without a catalog (taiwan-weather, taiwandrive), with
+  dependency verification metadata (gst-stream-wall, termstay, veil-android), without a CI job
   (phone-activity-observer) and the Flutter apps only report.
 - **Overview.** The list view `dependencies` (`/view/dependencies/`) shows every report job on one page, with its
   state, last success, last failure and duration. It takes in the jobs whose full name matches

@@ -361,9 +361,16 @@ class UpgradeTest(unittest.TestCase):
                                   "--android-maven", self.maven.as_uri()], capture_output=True, text=True,
                                  encoding="utf-8")
         self.assertIn(summary.returncode, (0, 1), summary.stderr)
+        self.originals = {path: path.read_bytes() for path in (self.catalog, self.wrapper) if path.exists()}
+        return self.rerun()
+
+    def rerun(self, *options):
+        """upgrade.py alone, on the files as they were before the first run (as the job resets them)."""
+        for path, data in getattr(self, "originals", {}).items():
+            path.write_bytes(data)
         result = subprocess.run([sys.executable, "-I", str(RESOURCES / "upgrade.py"), str(self.reports),
                                  str(self.project), "--repo-root", str(self.project),
-                                 "--gradle-distributions", self.distributions.as_uri()],
+                                 "--gradle-distributions", self.distributions.as_uri(), *options],
                                 capture_output=True, text=True, encoding="utf-8")
         changed = (self.reports / "changed-files.txt").read_text(encoding="utf-8").split() \
             if (self.reports / "changed-files.txt").exists() else None
@@ -454,6 +461,54 @@ class UpgradeTest(unittest.TestCase):
         self.assertEqual(self.catalog.read_bytes().decode(), CATALOG)
         self.assertIn("AGP 9.3.1 -> 9.5.3: the Gradle version it needs is unknown", result.stdout)
 
+    def test_the_job_can_apply_some_items_and_list_the_ones_that_failed(self):
+        write_common_jar(self.maven, "32.5.3", "9.6.0")
+        (self.distributions / "gradle-9.6.0-bin.zip.sha256").write_text("ab" * 32 + "\n")
+        result, changed = self.upgrade(gradle_report(outdated=[
+            (*AGP_MARKER, "9.3.1", "9.5.3"),
+            ("androidx.compose", "compose-bom", "2026.09.00", "2026.12.00"),
+            ("com.google.truth", "truth", "1.4.4", "1.4.5"),
+        ], running="9.1.0"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.reports / "upgrade-units.txt").read_text(encoding="utf-8"),
+                         "0\tAGP 9.3.1 -> 9.5.3\n1\tandroidx.compose:compose-bom 2026.09.00 -> 2026.12.00\n"
+                         "2\tcom.google.truth:truth 1.4.4 -> 1.4.5\n")
+
+        # An attempt with item 0 alone: its wrapper change comes with it, the others are listed as not tried.
+        result, changed = self.rerun("--units", "0")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(changed, ["gradle/libs.versions.toml", "gradle/wrapper/gradle-wrapper.properties"])
+        self.assertIn('agp = "9.5.3"', self.catalog_lines())
+        self.assertIn('compose-bom = "2026.09.00"', self.catalog_lines())
+        self.assertIn("Not in this attempt:\n\n- androidx.compose:compose-bom", result.stdout)
+
+        # The final call: items 0 and 2 passed, item 1 failed.
+        result, changed = self.rerun("--units", "0,2", "--failed", "1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.catalog.read_bytes().decode(), CATALOG.replace('agp = "9.3.1"', 'agp = "9.5.3"')
+                         .replace('version = "1.4.4"', 'version = "1.4.5"'))
+        self.assertIn("gradle-9.6.0-bin.zip", self.wrapper.read_bytes().decode())
+        self.assertIn("- androidx.compose:compose-bom 2026.09.00 -> 2026.12.00: the build or tests failed with it",
+                      result.stdout)
+        self.assertNotIn("Not in this attempt", result.stdout)
+        message = (self.reports / "commit-message.txt").read_text(encoding="utf-8")
+        self.assertEqual(message, "build: update dependencies from the weekly report\n\n- AGP 9.3.1 -> 9.5.3\n"
+                                  "- Gradle wrapper 9.1.0 -> 9.6.0 (needed by AGP 9.5.3)\n"
+                                  "- com.google.truth:truth 1.4.4 -> 1.4.5\n")
+
+        # Without the AGP item, the wrapper stays.
+        result, changed = self.rerun("--units", "2", "--failed", "0,1")
+        self.assertEqual(changed, ["gradle/libs.versions.toml"])
+        self.assertIn("gradle-9.1.0-bin.zip", self.wrapper.read_bytes().decode())
+
+    def test_an_unknown_or_repeated_item_number_is_an_error(self):
+        result, changed = self.upgrade(gradle_report(outdated=[("com.google.truth", "truth", "1.4.4", "1.4.5")]))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for options in (("--units", "1"), ("--units", "0", "--failed", "0"), ("--units", "x")):
+            with self.subTest(options=options):
+                result, _ = self.rerun(*options)
+                self.assertEqual(result.returncode, 2, result.stdout)
+
     def test_windows_line_endings_are_kept(self):
         self.catalog.write_bytes(CATALOG.replace("\n", "\r\n").encode())
         result, changed = self.upgrade(gradle_report(outdated=[("com.google.truth", "truth", "1.4.4", "1.4.5")]))
@@ -522,14 +577,25 @@ class UpgradeStepTest(unittest.TestCase):
 
     def test_pushes_only_after_the_tests_and_the_commit_and_never_forces(self):
         body = self.STEP[self.STEP.index("def dependencyUpgrade(Map config)"):self.STEP.index("def dependencyUpgradeVerify(")]
-        verify, commit, push = (body.index("dependencyUpgradeVerify(config"), body.index("tools/commit.sh"),
+        verify, commit, push = (body.index("dependencyUpgradeVerify(config, gradleDir, 'all')"),
+                                body.index("tools/commit.sh"),
                                 body.index("git push origin HEAD:refs/heads/${config.branch}"))
         self.assertLess(verify, commit)
         self.assertLess(commit, push)
-        self.assertIn("error('The upgraded build or tests failed", body[verify:commit])
         for forced in ("--force", "-f ", "+HEAD", "--mirror"):
             self.assertNotIn(forced, self.STEP)
         self.assertEqual(self.STEP.count("git push"), 1)
+
+    def test_after_a_failure_only_the_items_that_passed_are_committed(self):
+        body = self.STEP[self.STEP.index("def dependencyUpgrade(Map config)"):self.STEP.index("def dependencyUpgradeVerify(")]
+        fallback = body[body.index("if (!dependencyUpgradeVerify(config, gradleDir, 'all'))"):body.index("tools/commit.sh")]
+        # Each attempt adds one item to the kept ones; only a passing attempt keeps it.
+        self.assertIn('apply("--units ${(kept + [i]).join(\',\')}")', fallback)
+        self.assertIn("if (dependencyUpgradeVerify(config, gradleDir, \"item-${i}\")) {\n                kept << i", fallback)
+        # The files committed are the kept items again, from the checked-out files, and nothing when none passed.
+        self.assertIn('apply("--units=${kept.join(\',\')} --failed ${failed.join(\',\')}")', fallback)
+        self.assertIn("error('The build or tests failed with every update", fallback)
+        self.assertIn("sh 'git -C source checkout --quiet -- .'", body)
 
     def test_runs_the_ci_gradle_script(self):
         self.assertIn("libraryResource('android/ci/gradle.sh')", self.STEP)
