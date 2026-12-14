@@ -2,10 +2,12 @@
 
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -13,10 +15,13 @@ RESOURCES = ROOT / "resources/dependencies"
 BASH = os.environ.get("BASH", "bash")
 
 
-def gradle_report(outdated=(), gradle_update=None, unresolved=(), exceeded=()):
+def gradle_report(outdated=(), gradle_update=None, unresolved=(), exceeded=(), current=(), running="9.6.0"):
     return {
         "count": len(outdated),
-        "current": {"count": 0, "dependencies": []},
+        "current": {"count": len(current), "dependencies": [
+            {"group": group, "name": name, "version": version, "declaringProjects": [":"]}
+            for group, name, version in current
+        ]},
         "outdated": {"count": len(outdated), "dependencies": [
             {"group": group, "name": name, "version": version, "available": {"release": None, "milestone": newest},
              "declaringProjects": list(declaring)}
@@ -31,11 +36,49 @@ def gradle_report(outdated=(), gradle_update=None, unresolved=(), exceeded=()):
         ]},
         "gradle": {
             "enabled": True,
-            "running": {"version": "9.6.0", "isUpdateAvailable": False, "isFailure": False, "reason": ""},
-            "current": {"version": gradle_update or "9.6.0", "isUpdateAvailable": bool(gradle_update),
+            "running": {"version": running, "isUpdateAvailable": False, "isFailure": False, "reason": ""},
+            "current": {"version": gradle_update or running, "isUpdateAvailable": bool(gradle_update),
                         "isFailure": False, "reason": ""},
         },
     }
+
+
+def class_file(fields):
+    """A minimal com/android/SdkConstants class file with one static final String field per (name, value)."""
+    pool, slots = [], [0]
+
+    def add(tag, payload, size=1):
+        pool.append(bytes([tag]) + payload)
+        slots[0] += size
+        return slots[0] - size + 1
+
+    def utf8(text):
+        data = text.encode()
+        return add(1, struct.pack(">H", len(data)) + data)
+
+    this = add(7, struct.pack(">H", utf8("com/android/SdkConstants")))
+    parent = add(7, struct.pack(">H", utf8("java/lang/Object")))
+    add(5, struct.pack(">q", 42), size=2)  # a long takes two constant pool slots
+    constant_value, descriptor = utf8("ConstantValue"), utf8("Ljava/lang/String;")
+    body = b""
+    for name, value in fields:
+        value_index = add(8, struct.pack(">H", utf8(value)))
+        body += struct.pack(">HHHH", 0x19, utf8(name), descriptor, 1)
+        body += struct.pack(">HIH", constant_value, 2, value_index)
+    return (b"\xca\xfe\xba\xbe" + struct.pack(">HHH", 0, 52, slots[0] + 1) + b"".join(pool)
+            + struct.pack(">HHHHH", 0x21, this, parent, 0, len(fields)) + body + struct.pack(">HH", 0, 0))
+
+
+def write_common_jar(maven, tools_version, gradle):
+    """Publish com.android.tools:common:<tools_version> to a file-based Maven repository."""
+    folder = maven / "com/android/tools/common" / tools_version
+    folder.mkdir(parents=True)
+    with zipfile.ZipFile(folder / f"common-{tools_version}.jar", "w") as jar:
+        jar.writestr("com/android/SdkConstants.class",
+                     class_file([("GRADLE_PLUGIN_MINIMUM_VERSION", "7.3.0"), ("GRADLE_LATEST_VERSION", gradle)]))
+
+
+AGP_MARKER = ("com.android.application", "com.android.application.gradle.plugin")
 
 
 def pub_package(name, kind, current, latest, resolvable=None, **flags):
@@ -105,12 +148,16 @@ class SummaryTest(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
-        self.reports = Path(work.name)
-        (self.reports / "gradle").mkdir()
+        self.reports = Path(work.name) / "reports"
+        (self.reports / "gradle").mkdir(parents=True)
+        # Offline: AGP lookups go to a file-based repository; a test that publishes nothing gets a lookup failure.
+        self.maven = Path(work.name) / "maven"
+        self.maven.mkdir()
 
     def summarize(self, gradle, pub=None):
         (self.reports / "gradle/report.json").write_text(json.dumps(gradle))
-        args = [sys.executable, "-I", str(RESOURCES / "summarize.py"), str(self.reports)]
+        args = [sys.executable, "-I", str(RESOURCES / "summarize.py"), str(self.reports),
+                "--android-maven", self.maven.as_uri()]
         if pub is not None:
             (self.reports / "pub-outdated.json").write_text(json.dumps({"packages": pub}))
             args.append("--flutter")
@@ -125,14 +172,78 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(description, "Up to date")
         self.assertIn("All up to date.", result.stdout)
 
-    def test_a_newer_library_or_gradle_marks_the_build(self):
-        result, description = self.summarize(gradle_report(
-            outdated=[("com.android.application", "com.android.application.gradle.plugin", "9.4.1", "9.5.3")],
-            gradle_update="9.9.4"))
+    def test_a_newer_gradle_release_alone_is_not_an_update(self):
+        # Gradle follows AGP, as Android Studio's upgrade assistant does.
+        result, description = self.summarize(gradle_report(gradle_update="9.9.4", current=[(*AGP_MARKER, "9.5.3")]))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(description, "Up to date")
+        self.assertNotIn("9.9.4", result.stdout)
+
+    def test_agp_and_what_it_resolves_are_one_item_that_names_the_gradle_it_needs(self):
+        write_common_jar(self.maven, "32.5.3", "9.6.0")
+        result, description = self.summarize(gradle_report(outdated=[
+            (*AGP_MARKER, "9.3.1", "9.5.3"),
+            ("com.android.tools.lint", "lint-gradle", "32.3.1", "32.5.3"),
+            ("com.android.tools.utp", "gradle-work-action", "32.3.1", "32.5.3"),
+            ("com.google.testing.platform", "core", "0.0.9-alpha03", "0.0.9-alpha04"),
+        ], gradle_update="9.9.4"))
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(description, "Updates: 1 Gradle, Gradle 9.6.0 -> 9.9.4")
-        self.assertIn("- com.android.application:com.android.application.gradle.plugin 9.4.1 -> 9.5.3", result.stdout)
-        self.assertIn("- Gradle 9.6.0 -> 9.9.4", result.stdout)
+        self.assertEqual(description, "Updates: 1 Gradle, AGP 9.3.1 -> 9.5.3")
+        self.assertIn("- AGP 9.3.1 -> 9.5.3 (needs Gradle 9.6.0; the build runs 9.6.0: no change)\n", result.stdout)
+        self.assertIn("    - com.android.tools.lint:lint-gradle 32.3.1 -> 32.5.3\n", result.stdout)
+        self.assertIn("    - com.google.testing.platform:core 0.0.9-alpha03 -> 0.0.9-alpha04\n", result.stdout)
+        self.assertNotIn("9.9.4", result.stdout)
+
+    def test_an_older_wrapper_is_raised_only_to_the_version_agp_needs(self):
+        write_common_jar(self.maven, "32.5.3", "9.6.0")
+        result, description = self.summarize(gradle_report(outdated=[(*AGP_MARKER, "9.0.1", "9.5.3")],
+                                                           gradle_update="9.10.1", running="9.1.0"))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(description, "Updates: 1 Gradle, AGP 9.0.1 -> 9.5.3, Gradle 9.1.0 -> 9.6.0")
+        self.assertIn("- AGP 9.0.1 -> 9.5.3 (needs Gradle 9.6.0; raise the wrapper from 9.1.0)", result.stdout)
+        self.assertNotIn("9.10.1", result.stdout)
+
+    def test_a_newer_wrapper_than_agp_needs_is_left_alone(self):
+        write_common_jar(self.maven, "32.5.3", "9.6.0")
+        result, description = self.summarize(gradle_report(outdated=[(*AGP_MARKER, "9.4.1", "9.5.3")], running="9.10"))
+        self.assertEqual(description, "Updates: 1 Gradle, AGP 9.4.1 -> 9.5.3")
+        self.assertIn("needs Gradle 9.6.0; the build runs 9.10: no change", result.stdout)
+
+    def test_an_agp_update_still_counts_when_the_gradle_it_needs_cannot_be_read(self):
+        result, description = self.summarize(gradle_report(outdated=[(*AGP_MARKER, "9.4.1", "9.5.3")]))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(description, "Updates: 1 Gradle, AGP 9.4.1 -> 9.5.3")
+        self.assertIn("- AGP 9.4.1 -> 9.5.3 (the Gradle version it needs could not be read "
+                      "(com.android.tools:common:32.5.3: ", result.stdout)
+
+    def test_artifacts_resolved_by_an_up_to_date_agp_do_not_count(self):
+        result, description = self.summarize(gradle_report(
+            outdated=[("com.android.tools.utp", "gradle-work-action", "32.5.2", "32.5.3")],
+            current=[(*AGP_MARKER, "9.5.3")]))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(description, "Up to date")
+        self.assertIn("- 1 artifacts resolved by the Android Gradle plugin, which is up to date", result.stdout)
+
+    def test_kotlin_ksp_and_one_release_of_a_group_are_one_item_each(self):
+        result, description = self.summarize(gradle_report(outdated=[
+            ("org.jetbrains.kotlin.jvm", "org.jetbrains.kotlin.jvm.gradle.plugin", "2.4.21", "2.5.0"),
+            ("org.jetbrains.kotlin", "kotlin-stdlib", "2.4.21", "2.5.0"),
+            ("com.google.devtools.ksp", "com.google.devtools.ksp.gradle.plugin", "2.3.12", "2.3.15"),
+            ("com.google.devtools.ksp", "symbol-processing-api", "2.3.12", "2.3.15"),
+            ("androidx.lifecycle", "lifecycle-runtime-compose", "2.11.0", "2.11.1"),
+            ("androidx.lifecycle", "lifecycle-viewmodel-compose", "2.11.0", "2.11.1"),
+            ("androidx.lifecycle", "lifecycle-process", "2.10.0", "2.11.1"),
+            ("org.jetbrains.kotlinx", "kotlinx-serialization-json", "1.11.0", "1.13.0"),
+        ]))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(description, "Updates: 5 Gradle")
+        self.assertIn("- Kotlin 2.4.21 -> 2.5.0\n    - org.jetbrains.kotlin.jvm:", result.stdout)
+        self.assertIn("- KSP 2.3.12 -> 2.3.15\n", result.stdout)
+        self.assertIn("- androidx.lifecycle: lifecycle-runtime-compose, lifecycle-viewmodel-compose 2.11.0 -> 2.11.1\n",
+                      result.stdout)
+        self.assertIn("- androidx.lifecycle:lifecycle-process 2.10.0 -> 2.11.1\n", result.stdout)
+        # kotlinx is a library with its own versions, not part of Kotlin.
+        self.assertIn("- org.jetbrains.kotlinx:kotlinx-serialization-json 1.11.0 -> 1.13.0\n", result.stdout)
 
     def test_versions_that_could_not_be_looked_up_are_listed_but_do_not_count(self):
         result, description = self.summarize(gradle_report(unresolved=[("io.flutter", "flutter_embedding_debug", "1.0")]))
@@ -157,14 +268,18 @@ class SummaryTest(unittest.TestCase):
         self.assertNotIn("- path", result.stdout)
 
     def test_flutter_plugin_dependencies_and_engine_artifacts_do_not_count(self):
+        write_common_jar(self.maven, "32.5.3", "9.6.0")
         result, description = self.summarize(gradle_report(
             outdated=[("androidx.core", "core-ktx", "1.16.0", "1.19.1", ":app", ":url_launcher_android"),
                       ("androidx.browser", "browser", "1.9.0", "1.10.0", ":url_launcher_android"),
-                      ("com.android.application", "com.android.application.gradle.plugin", "9.0.1", "9.5.3", ":")],
+                      ("com.android.tools.build", "gradle", "8.11.0", "9.5.3", ":integration_test"),
+                      (*AGP_MARKER, "9.0.1", "9.5.3", ":")],
             unresolved=[("io.flutter", "flutter_embedding_debug", "1.0.0-abc"), ("io.flutter", "x86_64_debug", "1.0.0-abc")]),
             pub=[])
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(description, "Updates: 2 Gradle")
+        # The app's AGP is its own plugin, not the one a Flutter plugin builds with.
+        self.assertEqual(description, "Updates: 2 Gradle, AGP 9.0.1 -> 9.5.3")
+        self.assertIn("- com.android.tools.build:gradle 8.11.0 -> 9.5.3 (:integration_test)", result.stdout)
         self.assertIn("- androidx.core:core-ktx 1.16.0 -> 1.19.1\n", result.stdout)
         self.assertIn("Declared by Flutter plugins", result.stdout)
         self.assertIn("- androidx.browser:browser 1.9.0 -> 1.10.0 (:url_launcher_android)", result.stdout)

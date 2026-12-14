@@ -11,7 +11,7 @@ project.
 | `android/<repo>/release` | manual | `androidRelease`: tests, signed AAB, verification, approval, Google Play upload. |
 | `flutter/<repo>/ci` | GitHub push | `flutterCi`: quality gates and a debug AAB uploaded to Artifactory snapshots. |
 | `flutter/<repo>/release` | manual | `flutterRelease`: quality gates, signed AAB, approval, Google Play upload. |
-| `android/<repo>/dependencies` | weekly | `dependencyUpdates`: newer library, plugin and Gradle versions. Changes nothing. |
+| `android/<repo>/dependencies` | weekly | `dependencyUpdates`: newer libraries and plugins, and the Gradle version a newer AGP needs. Changes nothing. |
 | `flutter/<repo>/dependencies` | weekly | `dependencyUpdates(flutter: true)`: newer Dart packages too. Changes nothing. |
 | `web/<repo>/ci` | GitHub push | The project's own Jenkinsfile: its tests in a container without network access. |
 | `web/<repo>/deploy` | manual | `staticSiteDeploy` for a static site, or the project's own Jenkinsfile: verify-only, stage-only, activate-production. |
@@ -216,14 +216,22 @@ besides the checkout key.
 - **Flutter** apps use the image, caches and Flutter version (`.fvmrc`) of `flutterCi`: `flutter pub get`,
   `flutter pub outdated` (text and JSON), then `flutter build apk --config-only --debug`, which writes
   `android/local.properties` without building, and the Gradle report from `android/`.
-- **Result.** `summarize.py` writes `reports/summary.md` and the build description (`Updates: 3 Dart, 12 Gradle,
-  Gradle 9.6.0 -> 9.9.4` or `Up to date`). A newer Gradle, library or plugin, or a newer direct or dev Dart package,
-  makes the build unstable; a run that fails or leaves no report fails it. Versions the plugin could not look up are
-  listed and count for nothing; transitive Dart packages are only in `pub-outdated.txt`. In a Flutter app only the
-  root project and `:app` count: the other Gradle projects are the Android parts of Flutter plugins, whose
-  dependencies change with the plugin's Dart package, so they are listed apart, and the Flutter engine artifacts are
-  one line. `reports/` (the plugin's `report.txt` and `report.json`, `gradle.log`, the `pub outdated` output,
+- **Result.** `summarize.py` writes `reports/summary.md` and the build description (`Updates: 2 Dart, 4 Gradle,
+  AGP 9.0.1 -> 9.5.3, Gradle 9.1.0 -> 9.6.0` or `Up to date`). Each item is one decision, and artifacts that change
+  together count once: everything AGP resolves (`com.android.tools*`, the `com.android.*` plugin markers,
+  `com.google.testing.platform`), the Kotlin artifacts and plugins (`org.jetbrains.kotlin*`), KSP, and the artifacts
+  of one group that have the same version and the same newer version. A newer library or plugin, or a newer direct or
+  dev Dart package, makes the build unstable; a run that fails or leaves no report fails it. Versions the plugin could
+  not look up are listed and count for nothing; transitive Dart packages are only in `pub-outdated.txt`. In a Flutter
+  app only the root project and `:app` count: the other Gradle projects are the Android parts of Flutter plugins,
+  whose dependencies change with the plugin's Dart package, so they are listed apart, and the Flutter engine artifacts
+  are one line. `reports/` (the plugin's `report.txt` and `report.json`, `gradle.log`, the `pub outdated` output,
   `summary.md` and `source.txt` with the commit) is archived, and 26 builds are kept.
+- **Gradle follows AGP**, as Android Studio's AGP Upgrade Assistant does: a newer Gradle release alone is not an
+  update (it stays in `gradle/report.txt`). When AGP has a newer version, its item names the Gradle version that AGP
+  version needs and says to raise the wrapper only when the wrapper is older; a newer one is left alone. The version is
+  `SdkConstants.GRADLE_LATEST_VERSION` in `com.android.tools:common` from Google's Maven repository, whose version is
+  AGP's plus 23.0.0 (AGP 9.5.3: 32.5.3, Gradle 9.6.0). If it cannot be read, the item says so and still counts.
 - **Overview.** The list view `dependencies` (`/view/dependencies/`) shows every report job on one page, with its
   state, last success, last failure and duration. It takes in the jobs whose full name matches
   `(android|flutter)/<repo>/dependencies`, so a new app's job appears there without a change to the view.
