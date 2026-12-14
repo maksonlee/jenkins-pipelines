@@ -1,4 +1,5 @@
-"""Text checks of the two Veil CI jobs: they run the repositories' script tests (veil-android plan phase 6j, OP-17)."""
+"""Text checks of the two Veil CI jobs: they run the repositories' script tests (veil-android plan phase 6j, OP-17),
+and every Veil image installs its distribution packages from a fixed archive snapshot (plan phase 6m)."""
 
 import re
 import subprocess
@@ -47,6 +48,59 @@ class VeilCiJobsTest(unittest.TestCase):
             broken = subprocess.run(command, capture_output=True, timeout=60)
         self.assertNotEqual(empty.returncode, 0, "a folder without tests passed")
         self.assertNotEqual(broken.returncode, 0, "a failing test passed")
+
+
+IMAGES = {
+    "android ci": ROOT / "Jenkinsfile/android/veil-android/ci/Dockerfile",
+    "backend ci": ROOT / "Jenkinsfile/web/veil-backend/ci/Dockerfile",
+    "backend deploy": ROOT / "Jenkinsfile/web/veil-backend/deploy/Dockerfile",
+}
+SNAPSHOT = re.compile(r"^ARG (UBUNTU|DEBIAN)_SNAPSHOT=(\d{8}T\d{6}Z)$", re.M)
+
+
+def apt_commands(dockerfile):
+    """Each apt-get command of a Dockerfile, with its continuation lines joined."""
+    text = dockerfile.replace("\\\n", " ")
+    return [command.strip() for line in text.splitlines() for command in line.split("&&") if "apt-get" in command]
+
+
+class VeilImagePackagesTest(unittest.TestCase):
+    """veil-android plan phase 6m (review D15): the deploy image's cross toolchain links the production server, and
+    every image installed whatever its distribution published that day. Each now installs from one dated snapshot of
+    the archive, so a rebuild gets the same packages and their dependencies until the date is changed."""
+
+    def test_every_image_installs_from_one_dated_snapshot(self):
+        for name, path in IMAGES.items():
+            with self.subTest(name):
+                text = path.read_text(encoding="utf-8")
+                dates = SNAPSHOT.findall(text)
+                self.assertEqual(len(dates), 1, "one snapshot date")
+                distribution = dates[0][0]
+                commands = apt_commands(text)
+                self.assertTrue(commands)
+                if distribution == "UBUNTU":
+                    for command in commands:
+                        self.assertIn('--snapshot "${UBUNTU_SNAPSHOT}"', command)
+                else:
+                    first_apt = text.index("apt-get")
+                    for archive in ("debian", "debian-security"):
+                        self.assertLess(text.index(archive + " \"${DEBIAN_SNAPSHOT}\""), first_apt)
+                    sources = text.index("> /etc/apt/sources.list.d/debian.sources")
+                    self.assertLess(sources, first_apt, "the base image's sources are replaced before apt runs")
+                    self.assertNotIn("deb.debian.org", text)
+
+    def test_a_debian_image_uses_the_snapshot_its_base_image_was_built_from(self):
+        for name in ("backend ci", "backend deploy"):
+            with self.subTest(name):
+                text = IMAGES[name].read_text(encoding="utf-8")
+                self.assertIn('grep -qF "snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}" '
+                              '/etc/apt/sources.list.d/debian.sources', text)
+
+    def test_the_backend_images_share_their_base_and_snapshot(self):
+        ci, deploy = (IMAGES[name].read_text(encoding="utf-8") for name in ("backend ci", "backend deploy"))
+        base = re.compile(r"^FROM (\S+)$", re.M)
+        self.assertEqual(base.findall(ci), base.findall(deploy))
+        self.assertEqual(SNAPSHOT.findall(ci), SNAPSHOT.findall(deploy))
 
 
 if __name__ == "__main__":

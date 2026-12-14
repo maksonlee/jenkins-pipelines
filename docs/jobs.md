@@ -88,7 +88,8 @@ Jobs that do not follow the layout yet:
     alone; it is the rollback target of the first activation and is never pruned.
   A new static site needs an entry in `SITES` of the origin helper and a Jenkinsfile.
 - `web/veil-backend/deploy`: its own Jenkinsfile, image (the CI toolchain plus the aarch64 cross-compiler) and
-  origin helper. `verify-only` cross-builds the release binary from a commit on `main`, checks the glibc version
+  origin helper. Like the CI's, the image installs Debian packages from the archive snapshot its base image was built
+  from, and Veil's Android CI image Ubuntu's from a dated snapshot, so the base digest and the date change together. `verify-only` cross-builds the release binary from a commit on `main`, checks the glibc version
   it needs and reports what is live. `stage-only` also copies it to the origin as a non-executable file; a staged
   binary is never started, because the server applies its migrations when it starts. `activate-production` takes
   the staged release named by `EXPECTED_RELEASE` without rebuilding, asks for approval (the message says which
