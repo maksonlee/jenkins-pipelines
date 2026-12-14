@@ -6,7 +6,7 @@
 // never updates existing ones, because a Job DSL update replaces config.xml and would drop the Jenkinsfile's
 // parameters and triggers until the next build. Never declare the top-level folders (android, flutter, web, ...):
 // they hold folder-scoped credentials that a regenerated config would delete. Removing an entry never deletes a job.
-// See docs/jobs.md.
+// The file ends with the dependencies list view. See docs/jobs.md.
 
 def projects = [
     [folder: 'android/beepbeep', roles: ['ci', 'release', 'dependencies'], repo: 'beepbeep', type: 'android'],
@@ -125,4 +125,22 @@ projects.each { project ->
 
 standaloneJobs.each { standalone ->
     pipelineFromScm(standalone.job, standalone.description)
+}
+
+// One page with every app's dependency report. Like a job, the seed creates the view once and never updates it, so
+// edit it in Jenkins and keep this definition in step. The pattern picks up a new app's dependencies job by itself.
+listView('dependencies') {
+    description('Weekly dependency reports of the Android and Flutter apps. Yellow (unstable) means a newer version exists: open the build and read summary.md.')
+    recurse(true)
+    jobs {
+        regex('(android|flutter)/[^/]+/dependencies')
+    }
+    columns {
+        status()
+        name()
+        lastSuccess()
+        lastFailure()
+        lastDuration()
+        buildButton()
+    }
 }

@@ -8,7 +8,7 @@ https://jenkins.maksonlee.com. Jenkins loads everything from this repository's `
 | `vars/` | Library steps: `androidCi`, `androidRelease`, `flutterCi`, `flutterRelease`, `dependencyUpdates`, `staticSiteDeploy`, and the helpers they and the jobs with their own Jenkinsfile share (`gradleRelease`, `withAndroidReleaseEnv`, `androidBundle`, `playUpload`, `checkoutReleaseCommit`, `jsonField`, `buildImages`, `buildContainer`) |
 | `resources/` | Shell and Python scripts the steps load with `libraryResource` |
 | `Jenkinsfile/<folder>/<job>/Jenkinsfile` | One file per Jenkins job, at the job's path |
-| `jobs/jenkins_jobs.groovy` | Job DSL list of per-project folders and jobs, applied by `admin/seed-jobs` |
+| `jobs/jenkins_jobs.groovy` | Job DSL list of per-project folders and jobs, and the `dependencies` view, applied by `admin/seed-jobs` |
 | `docker/` | Dockerfiles of the images pinned in `vars/buildImages.groovy` |
 | `tests/` | Offline tests for the library scripts and the job list |
 | `tools/jenkins_inventory.py` | Read-only inventory of the live jobs and drift check against `jobs/` |

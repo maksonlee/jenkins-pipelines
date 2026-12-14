@@ -110,6 +110,16 @@ class JobDefinitionTest(unittest.TestCase):
                         named = set(BRANCH.findall(other.read_text(encoding="utf-8")))
                         self.assertLessEqual(named, {branch}, f"{role} builds {named}")
 
+    def test_the_dependencies_view_shows_exactly_the_dependency_reports(self):
+        view = re.search(r"^listView\('dependencies'\) \{\n(.*?)^\}", DSL, re.M | re.S)
+        self.assertIsNotNone(view)
+        self.assertIn("recurse(true)", view.group(1))
+        pattern = re.compile(re.search(r"regex\('([^']+)'\)", view.group(1)).group(1))
+        jobs = {f"{folder}/{role}" for folder, roles, _, _ in entries() for role in roles} | set(STANDALONE.findall(DSL))
+        reports = {f"{folder}/dependencies" for folder, _, _, kind in entries() if kind in ("android", "flutter")}
+        self.assertEqual(len(reports), 19)
+        self.assertEqual({job for job in jobs if pattern.fullmatch(job)}, reports)
+
     def test_top_level_folders_are_never_declared(self):
         for folder in re.findall(r"folder\(([^)]*)\)", DSL):
             self.assertEqual(folder.strip(), "project.folder")

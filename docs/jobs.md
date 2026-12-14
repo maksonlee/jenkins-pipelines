@@ -224,6 +224,9 @@ besides the checkout key.
   dependencies change with the plugin's Dart package, so they are listed apart, and the Flutter engine artifacts are
   one line. `reports/` (the plugin's `report.txt` and `report.json`, `gradle.log`, the `pub outdated` output,
   `summary.md` and `source.txt` with the commit) is archived, and 26 builds are kept.
+- **Overview.** The list view `dependencies` (`/view/dependencies/`) shows every report job on one page, with its
+  state, last success, last failure and duration. It takes in the jobs whose full name matches
+  `(android|flutter)/<repo>/dependencies`, so a new app's job appears there without a change to the view.
 
 ### homelab-ansible
 
@@ -309,6 +312,8 @@ release formats and origin helpers.
 - `Jenkinsfile/admin/seed-jobs/job-config.xml` is the configuration the seed job was created with. To recreate
   it: create the `admin` folder, then post this file to `/job/admin/createItem?name=seed-jobs`.
 - To change an existing job's definition, edit it in Jenkins and keep `jobs/jenkins_jobs.groovy` in step.
+- The file also declares the `dependencies` list view at the Jenkins root. `ignoreExisting` applies to views too: the
+  seed creates it when it is missing and never updates it, so a change to it is made the same way as a job's.
 - **Rebuilding Jenkins.** Create the top-level folders (`admin`, `android`, `flutter`, `unity`, `web`, `backstage`,
   `artifactory`, `infra`) and the credentials, recreate the seed job as above, and run it: it creates every other job.
   Each job gets its parameters and triggers from its first build. `admin/pipelines-ci` polls instead of using a
