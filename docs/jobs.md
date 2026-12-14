@@ -250,13 +250,14 @@ reads no credential besides the checkout key; with it, see **Upgrade** below.
   tasks passed with is committed: `commit.sh` commits exactly the changed files as `Jenkins
   <jenkins@jenkins.maksonlee.com>` with a `build: update dependencies from the weekly report` message listing the
   items, and the job pushes it to the branch with `vault-github-ssh`. The push is a plain fast-forward: if the branch
-  moved during the run it is refused and the next run tries again. The push starts the project's CI job, which also
-  runs the device tests. Result: up to date or everything applied and pushed is a success; items that could not be
-  applied (`reports/upgrade.md` says why) leave the build unstable, also after a push, and so do items the tasks
-  failed with; when they fail with every item, or the commit or push fails, the build fails and nothing is pushed. The
-  diff is in `upgrade.diff`. The timeout is 180 minutes. Apps without a catalog (taiwan-weather, taiwandrive), with
-  dependency verification metadata (gst-stream-wall, termstay, veil-android), without a CI job
-  (phone-activity-observer) and the Flutter apps only report.
+  moved during the run it is refused and the next run tries again. The push starts the project's CI job, which runs
+  the same Gradle tasks again and, only where it has a `deviceRunner` (learn-chess), the device tests on an emulator;
+  the other apps get no device test before or after the push. Result: up to date or everything applied and pushed is a
+  success; items that could not be applied (`reports/upgrade.md` says why) leave the build unstable, also after a
+  push, and so do items the tasks failed with; when they fail with every item, or the commit or push fails, the build
+  fails and nothing is pushed. The diff is in `upgrade.diff`. The timeout is 180 minutes. Apps without a catalog
+  (taiwan-weather, taiwandrive), with dependency verification metadata (gst-stream-wall, termstay, veil-android),
+  without a CI job (phone-activity-observer) and the Flutter apps only report.
 - **Overview.** The list view `dependencies` (`/view/dependencies/`) shows every report job on one page, with its
   state, last success, last failure and duration. It takes in the jobs whose full name matches
   `(android|flutter)/<repo>/dependencies`, so a new app's job appears there without a change to the view.

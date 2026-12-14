@@ -126,7 +126,7 @@ class JobDefinitionTest(unittest.TestCase):
                 continue
             upgrading.add(repo)
             with self.subTest(folder=folder):
-                # Upgrades are pushed to the branch, where the CI job (with its device tests) checks them again.
+                # Upgrades are pushed to the branch, where the CI job checks them again.
                 self.assertEqual(kind, "android")
                 self.assertIn("ci", roles)
                 ci = (ROOT / "Jenkinsfile" / folder / "ci" / "Jenkinsfile").read_text(encoding="utf-8")
