@@ -82,9 +82,14 @@ class AndroidReleaseContractTest(unittest.TestCase):
         self.assertIn('"RELEASE_VERIFY_SIGNER=${cfg.certificateVaultPath ? \'true\' : \'false\'}"', BUNDLE)
         self.assertIn("certificateVaultPath: config.verifyUploadCertificate ? config.keystoreVaultPath : null", STEP)
         self.assertNotIn("vaultKey", STEP)
-        # The jobs with their own Jenkinsfile only record the signer.
+        # The jobs with their own Jenkinsfile only record the signer, except veil-android's, which checks it against
+        # the certificate stored with its upload key (veil-android plan phase 6m).
         for job in ROOT.glob("Jenkinsfile/android/*/release/Jenkinsfile"):
-            self.assertNotIn("certificateVaultPath", job.read_text(encoding="utf-8"), job)
+            text = job.read_text(encoding="utf-8")
+            if job.parent.parent.name == "veil-android":
+                self.assertIn("certificateVaultPath: env.UPLOAD_KEY_VAULT_PATH", text)
+            else:
+                self.assertNotIn("certificateVaultPath", text, job)
         self.assertIn("verifyUploadCertificate  : cfg.verifyUploadCertificate == true", STEP)
         self.assertNotIn("uploadCertificateSha256", STEP)
 

@@ -9,7 +9,8 @@
 // match its recorded SHA-256); signing outside Gradle with the shared upload
 // key; proof that signing changed nothing but the signature files; the repository's own bundle inspection; and,
 // only with PUBLISH_TO_PLAY and after a manual approval, one Play edit with the bundle and the release notes.
-// Emulator flows and the phone check stay outside the job.
+// Emulator flows and the phone check stay outside the job. It releases only a commit for which the named
+// android/veil-android/ci build passed, by the record that build archives on success (veil-android plan phase 6m).
 pipeline {
     agent none
 
@@ -25,6 +26,8 @@ pipeline {
                 description: 'main, or a full commit SHA already on main')
         string(name: 'VERSION_CODE', defaultValue: '', trim: true,
                 description: 'Play version code, above every code ever uploaded for this app')
+        string(name: 'CI_BUILD', defaultValue: '', trim: true,
+                description: 'The android/veil-android/ci build that passed for this commit')
         booleanParam(name: 'PUBLISH_TO_PLAY', defaultValue: false,
                 description: 'Upload after the manual approval; unchecked only builds, signs and verifies')
         choice(name: 'PLAY_TRACK', choices: ['alpha'], description: 'alpha is Closed testing - Alpha')
@@ -35,6 +38,7 @@ pipeline {
         PACKAGE = 'com.maksonlee.veil'
         RELEASE_DIR = 'release'
         UPLOAD_KEY_VAULT_PATH = 'secret/jenkins/mobile/shared/upload-key'
+        CI_JOB = 'android/veil-android/ci'
     }
 
     stages {
@@ -47,6 +51,9 @@ pipeline {
                             if (!(params.VERSION_CODE ==~ /[1-9][0-9]{0,6}/)) {
                                 error('VERSION_CODE must be a positive number')
                             }
+                            if (!(params.CI_BUILD ==~ /[1-9][0-9]{0,6}/)) {
+                                error('CI_BUILD must name the android/veil-android/ci build of this commit')
+                            }
                             if (!(params.PLAY_TRACK in ['alpha']) || !(params.PLAY_RELEASE_STATUS in ['completed', 'draft'])) {
                                 error('Choose a supported track and release status')
                             }
@@ -58,6 +65,12 @@ pipeline {
                         }
                         script {
                             env.RELEASE_COMMIT = checkoutReleaseCommit(repo: 'veil-android', gitRef: params.GIT_REF)
+                            // Only a CI build that passed archives this record of the commit it built.
+                            copyArtifacts(projectName: "/${env.CI_JOB}", selector: specific(params.CI_BUILD),
+                                          filter: 'ci-passed.txt', target: '.ci/ci-build')
+                            if (readFile('.ci/ci-build/ci-passed.txt').trim() != env.RELEASE_COMMIT) {
+                                error("${env.CI_JOB} #${params.CI_BUILD} did not build ${env.RELEASE_COMMIT}")
+                            }
                         }
                         dir('source') {
                             withEnv(["PUBLISH_TO_PLAY=${params.PUBLISH_TO_PLAY}"]) {
@@ -164,7 +177,8 @@ set -euo pipefail
 sha256sum "$UNSIGNED_AAB" | cut -d' ' -f1 > "$RELEASE_DIR/unsigned-aab.sha256"
 python3 -I .ci/compare_bundle_entries.py "$UNSIGNED_AAB" "$SIGNED_AAB" | tee "$RELEASE_DIR/entry-comparison.txt"
 '''
-                                def bundle = androidBundle.verify(aab: signedAab, packageName: env.PACKAGE)
+                                def bundle = androidBundle.verify(aab: signedAab, packageName: env.PACKAGE,
+                                        certificateVaultPath: env.UPLOAD_KEY_VAULT_PATH)
                                 if (bundle.versionCode != params.VERSION_CODE || !(bundle.versionName ==~ /[0-9A-Za-z._-]{1,40}/)) {
                                     error('The bundle does not carry the requested version code, or its version name is unexpected')
                                 }
@@ -191,8 +205,9 @@ python3 -I source/scripts/verify-play-internal.py --bundle "$SIGNED_AAB" --bundl
             options { timeout(time: 60, unit: 'MINUTES') }
             steps {
                 input message: "Upload ${env.PACKAGE} ${env.RELEASE_VERSION_NAME} (${params.VERSION_CODE}) from " +
-                        "${env.RELEASE_COMMIT}, AAB SHA-256 ${env.RELEASE_AAB_SHA256}, signed by certificate SHA-256 " +
-                        "${env.RELEASE_SIGNER_SHA256}, to Google Play ${params.PLAY_TRACK} as ${params.PLAY_RELEASE_STATUS}? " +
+                        "${env.RELEASE_COMMIT}, which ${env.CI_JOB} #${params.CI_BUILD} passed, AAB SHA-256 " +
+                        "${env.RELEASE_AAB_SHA256}, signed by certificate SHA-256 ${env.RELEASE_SIGNER_SHA256} " +
+                        "(matches Vault certificate_sha256), to Google Play ${params.PLAY_TRACK} as ${params.PLAY_RELEASE_STATUS}? " +
                         "The native crate's tests and Clippy passed in this build; the emulator flows are not run by " +
                         'this job, and an upload replaces a release that is still in review.'
             }

@@ -24,6 +24,16 @@ class VeilCiJobsTest(unittest.TestCase):
         self.assertEqual(discovered(ANDROID), ["scripts"])
         self.assertLess(ANDROID.index("unittest discover"), ANDROID.index("stage('Full gate')"))
 
+    def test_the_android_job_records_a_passed_commit_for_the_release_job(self):
+        # veil-android plan phase 6m: only a build that passed archives the commit it built, and only the
+        # release job may copy it.
+        self.assertIn("copyArtifactPermission('/android/veil-android/release')", ANDROID)
+        success = ANDROID[ANDROID.index("success {"):ANDROID.index("cleanup {")]
+        self.assertIn("git -C source rev-parse HEAD > ci-passed.txt", success)
+        self.assertIn("archiveArtifacts artifacts: 'ci-passed.txt'", success)
+        always = ANDROID[ANDROID.index("always {"):ANDROID.index("success {")]
+        self.assertNotIn("ci-passed.txt", always)
+
     def test_the_backend_job_runs_the_backup_and_certificate_scripts_tests(self):
         self.assertEqual(discovered(BACKEND), ["server/deploy/backup", "server/deploy/tls"])
 

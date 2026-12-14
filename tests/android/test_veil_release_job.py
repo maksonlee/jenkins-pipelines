@@ -30,6 +30,28 @@ class VeilReleaseJobTest(unittest.TestCase):
         approval = JOB[JOB.index("input message:"):JOB.index("stage('Publish to Google Play')")]
         self.assertIn("native crate's tests and Clippy passed", approval)
 
+    def test_the_release_takes_only_a_commit_whose_ci_passed(self):
+        # veil-android plan phase 6m: the CI build named by CI_BUILD must have passed for the commit
+        # to release, before anything is built or the upload key is read.
+        self.assertIn("string(name: 'CI_BUILD'", JOB)
+        copy = JOB.find("copyArtifacts(projectName: \"/${env.CI_JOB}\", selector: specific(params.CI_BUILD)")
+        self.assertNotEqual(copy, -1, "the job doesn't fetch the named CI build's record")
+        self.assertIn("filter: 'ci-passed.txt'", JOB[copy:copy + 200])
+        compare = JOB.find("!= env.RELEASE_COMMIT", copy)
+        self.assertNotEqual(compare, -1, "the record isn't compared with the commit to release")
+        self.assertLess(compare, JOB.index("stage('Test, lint and build the unsigned bundle')"))
+        self.assertIn("CI_JOB = 'android/veil-android/ci'", JOB)
+
+    def test_the_approval_names_the_ci_build_and_the_checked_certificate(self):
+        approval = JOB[JOB.index("input message:"):JOB.index("stage('Publish to Google Play')")]
+        self.assertIn("${env.CI_JOB} #${params.CI_BUILD} passed", approval)
+        self.assertIn("(matches Vault certificate_sha256)", approval)
+
+    def test_the_signer_must_be_the_upload_certificate_in_vault(self):
+        # veil-android plan phase 6m: the release guide says the job checks the upload certificate.
+        verify = JOB[JOB.index("androidBundle.verify("):]
+        self.assertIn("certificateVaultPath: env.UPLOAD_KEY_VAULT_PATH", verify[:verify.index(")")])
+
     def test_no_step_builds_the_debug_manifest(self):
         # Each build type's unit tests declare that build type's merged manifest as an input.
         self.assertFalse("processDebugMainManifest" in JOB, "the job still builds the debug manifest")
