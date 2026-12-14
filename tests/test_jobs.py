@@ -9,7 +9,8 @@ DSL = (ROOT / "jobs/jenkins_jobs.groovy").read_text(encoding="utf-8")
 SEED = (ROOT / "Jenkinsfile/admin/seed-jobs/Jenkinsfile").read_text(encoding="utf-8")
 ENTRY = re.compile(r"\[folder: '([^']+)', roles: \[([^\]]*)\], repo: '([^']+)', type: '([^']+)'\]")
 STANDALONE = re.compile(r"\[job: '([^']+)', description: '[^']+'\]")
-PER_PROJECT_ROLES = ("ci", "release")
+PER_PROJECT_ROLES = ("ci", "release", "dependencies")
+BRANCH = re.compile(r"branch: '([^']+)'")
 
 
 def entries():
@@ -57,7 +58,7 @@ class JobDefinitionTest(unittest.TestCase):
 
     def test_ijing_learning_uses_debug_ci_and_an_internal_draft_release(self):
         folder = "android/ijing-learning"
-        self.assertIn((folder, ["ci", "release"], "ijing-learning", "android"), entries())
+        self.assertIn((folder, ["ci", "release", "dependencies"], "ijing-learning", "android"), entries())
         project = ROOT / "Jenkinsfile" / folder
         ci = (project / "ci" / "Jenkinsfile").read_text(encoding="utf-8")
         release = (project / "release" / "Jenkinsfile").read_text(encoding="utf-8")
@@ -90,6 +91,24 @@ class JobDefinitionTest(unittest.TestCase):
             if uses.search(code):
                 with self.subTest(jenkinsfile=jenkinsfile.relative_to(ROOT).as_posix()):
                     self.assertIn("@Library('jenkins-shared-lib') _", text)
+
+    def test_every_android_and_flutter_app_has_a_dependency_report_on_its_branch(self):
+        apps = [entry for entry in entries() if entry[3] in ("android", "flutter")]
+        self.assertEqual(len(apps), 19)
+        for folder, roles, repo, kind in apps:
+            with self.subTest(folder=folder):
+                self.assertIn("dependencies", roles)
+                text = (ROOT / "Jenkinsfile" / folder / "dependencies" / "Jenkinsfile").read_text(encoding="utf-8")
+                self.assertIn("dependencyUpdates(", text)
+                self.assertIn(f"repo: '{repo}'", text)
+                self.assertEqual("flutter: true" in text, kind == "flutter")
+                branch = (BRANCH.findall(text) or ["main"])[0]
+                # The report reads the branch the project's CI and release jobs build.
+                for role in ("ci", "release"):
+                    other = ROOT / "Jenkinsfile" / folder / role / "Jenkinsfile"
+                    if other.is_file():
+                        named = set(BRANCH.findall(other.read_text(encoding="utf-8")))
+                        self.assertLessEqual(named, {branch}, f"{role} builds {named}")
 
     def test_top_level_folders_are_never_declared(self):
         for folder in re.findall(r"folder\(([^)]*)\)", DSL):

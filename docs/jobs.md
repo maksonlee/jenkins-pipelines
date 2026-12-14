@@ -11,6 +11,8 @@ project.
 | `android/<repo>/release` | manual | `androidRelease`: tests, signed AAB, verification, approval, Google Play upload. |
 | `flutter/<repo>/ci` | GitHub push | `flutterCi`: quality gates and a debug AAB uploaded to Artifactory snapshots. |
 | `flutter/<repo>/release` | manual | `flutterRelease`: quality gates, signed AAB, approval, Google Play upload. |
+| `android/<repo>/dependencies` | weekly | `dependencyUpdates`: newer library, plugin and Gradle versions. Changes nothing. |
+| `flutter/<repo>/dependencies` | weekly | `dependencyUpdates(flutter: true)`: newer Dart packages too. Changes nothing. |
 | `web/<repo>/ci` | GitHub push | The project's own Jenkinsfile: its tests in a container without network access. |
 | `web/<repo>/deploy` | manual | `staticSiteDeploy` for a static site, or the project's own Jenkinsfile: verify-only, stage-only, activate-production. |
 | `infra/<repo>/ci` | polls the repository | Offline checks of a host-configuration repository in a container without network access. |
@@ -192,6 +194,36 @@ host-key verification, verifies the staged files as root, and runs the
 deployment helper. The helper checks the origin, preserves the current package,
 configuration and database, and verifies migration and steady operation.
 Production state and backup contents stay on the origin.
+
+### Dependency reports
+
+Every Android and Flutter app has `<type>/<repo>/dependencies`, which runs early on Saturday morning (`H H(1-5) * * 6`)
+and can be started by hand. The `dependencyUpdates` step (`vars/dependencyUpdates.groovy`, scripts in
+`resources/dependencies/`) checks out the branch the project's CI builds and lists what is newer than the versions the
+project uses. It changes no file of the project, commits nothing, builds and uploads nothing, and reads no credential
+besides the checkout key.
+
+- **Gradle.** `versions.init.gradle.kts`, passed with `-I` for that run only, applies the Gradle Versions Plugin
+  (0.67.0; change the version there) and leaves pre-releases out. It does that in the init script and not with
+  `--reject-pre-releases`, because Gradle counts task options as task names, and share-notes and taiwan-bus-app require
+  release signing whenever a task name contains "release". The report settings are system properties for the same
+  reason. A project with `gradle/verification-metadata.xml` (gst-stream-wall, termstay, veil-android) runs with
+  `--dependency-verification lenient`, since the plugin and the versions it looks up are not in its metadata.
+- **Native Android** projects run in `buildImages.android()` with the Gradle cache and the worker's SDK read-only, as
+  `androidCi` mounts them, from `gradleDir` (termstay: `apps/termstay-android`; its own toolchains are not needed to
+  configure the build). gst-stream-wall runs in its CI image with the Rust toolchain and cargo cache, because its
+  settings script runs `cargo metadata`.
+- **Flutter** apps use the image, caches and Flutter version (`.fvmrc`) of `flutterCi`: `flutter pub get`,
+  `flutter pub outdated` (text and JSON), then `flutter build apk --config-only --debug`, which writes
+  `android/local.properties` without building, and the Gradle report from `android/`.
+- **Result.** `summarize.py` writes `reports/summary.md` and the build description (`Updates: 3 Dart, 12 Gradle,
+  Gradle 9.6.0 -> 9.9.4` or `Up to date`). A newer Gradle, library or plugin, or a newer direct or dev Dart package,
+  makes the build unstable; a run that fails or leaves no report fails it. Versions the plugin could not look up are
+  listed and count for nothing; transitive Dart packages are only in `pub-outdated.txt`. In a Flutter app only the
+  root project and `:app` count: the other Gradle projects are the Android parts of Flutter plugins, whose
+  dependencies change with the plugin's Dart package, so they are listed apart, and the Flutter engine artifacts are
+  one line. `reports/` (the plugin's `report.txt` and `report.json`, `gradle.log`, the `pub outdated` output,
+  `summary.md` and `source.txt` with the commit) is archived, and 26 builds are kept.
 
 ### homelab-ansible
 

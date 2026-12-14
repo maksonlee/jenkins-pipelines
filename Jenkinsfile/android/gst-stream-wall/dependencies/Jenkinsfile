@@ -1,0 +1,20 @@
+@Library('jenkins-shared-lib') _
+
+// The settings script runs `cargo metadata` to find a Maven repository inside a locked Cargo package, so the report
+// runs in the CI job's image with its Rust toolchain and cargo cache (see android/gst-stream-wall/ci).
+dependencyUpdates(
+    repo: 'gst-stream-wall',
+    gradleDir: 'apps/android',
+    image: buildImages.gstStreamWall(),
+    prepareScript: 'scripts/ensure-android-rust-toolchain.sh',
+    insideArgs: [
+        '-v /home/administrator/jenkins/android-cache/rust/cargo:/home/ubuntu/.cargo',
+        '-e HOME=/home/ubuntu',
+        '-e CARGO_HOME=/home/ubuntu/.cargo',
+        '-e RUSTUP_HOME=/opt/rust/rustup',
+        '-e RUSTUP_BIN_DIR=/opt/rust/cargo/bin',
+        '-e RUST_TOOLCHAIN_VERSION=1.98.0',
+        '-e JAVA_HOME=/opt/java/temurin-25',
+        '-e PATH=/opt/rust/cargo/bin:/home/ubuntu/Android/cmake/3.22.1/bin:/home/ubuntu/Android/cmdline-tools/latest/bin:/home/ubuntu/Android/platform-tools:/opt/java/temurin-25/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+    ]
+)

@@ -1,0 +1,3 @@
+@Library('jenkins-shared-lib') _
+
+dependencyUpdates(repo: 'headshot-maker-android')
