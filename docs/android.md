@@ -234,7 +234,7 @@ verified Internal draft mode.
 | `android/bluetoothfinder/{ci,release}` | branch `2.x`; same as beepbeep |
 | `android/float-level/{ci,release}` | package `com.maksonlee.floatinglevel`; same as beepbeep |
 | `android/headshot-maker-android/{ci,release}` | package `com.maksonlee.headshotmaker`; same as beepbeep |
-| `android/ijing-learning/{ci,release}` | `main`; unit tests, debug lint and both debug APKs; signed AAB with upload certificate verification; updates a verified existing Internal release to completed with phone screenshots and release notes; separate Default store listing operation |
+| `android/ijing-learning/{ci,release}` | `main`; unit tests, debug lint and both debug APKs; signed AAB with upload certificate verification; Internal draft or completed with the store listing from the same commit; separate Default store listing operation |
 | `android/taiwandrive/{ci,release}` | engine and pack JVM tests; CI also runs the pipeline, server and script Python suites; alpha/internal; no bundled offline pack; signer checked against Vault |
 | `android/taiwan-weather/{ci,release}` | Standard debug outputs with in-process Kotlin. Release adds release lint, verifies the signer, rejects demo resources, and updates a verified existing Internal release to completed with approved descriptions, phone screenshots and release notes. |
 | `android/chinese-almanac/{ci,release}` | Standard debug reports and APKs with in-process Kotlin. Release adds release lint, checks the signer against Vault, and defaults to Internal draft with completed available. Its Default store listing has a separate metadata operation. |
@@ -259,11 +259,10 @@ checksums for device testing.
 The manual release job targets `com.maksonlee.ijinglearning`. With the default
 `PUBLISH_TO_PLAY=false`, it verifies the selected commit and archives the signed
 AAB and verification evidence. Publishing also requires the Play app and its
-upload key registration. It uses `verifyInternalUpdate: true`: publishing needs
-`PLAY_RELEASE_STATUS=completed`, and the approval asks for the version code and
-AAB SHA-256 of the existing Internal release. The upload replaces the phone
-screenshot sets that differ from `app/src/main/play/listings` and stops without
-committing when the listing text, app details, icons or feature graphics differ.
+upload key registration. With `publishListingsWithRelease: true`, the upload
+edit also replaces the title, descriptions and every image set of each locale in
+`app/src/main/play/listings` with the files from the approved commit, like the
+beepbeep release. Approval names the bundle, its release notes and that listing.
 
 Choose `PLAY_TRACK=default-listing` and a full `GIT_REF` on `main` to prepare
 the English, Traditional Chinese and Simplified Chinese listings from

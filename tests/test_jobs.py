@@ -56,7 +56,7 @@ class JobDefinitionTest(unittest.TestCase):
         self.assertIn(("web/calvinlee-portal", ["ci"], "calvinlee-portal", "web"), entries())
         self.assertIn("web/calvinlee-portal/deploy", STANDALONE.findall(DSL))
 
-    def test_ijing_learning_uses_debug_ci_and_a_verified_internal_update(self):
+    def test_ijing_learning_uses_debug_ci_and_publishes_its_listing_with_each_release(self):
         folder = "android/ijing-learning"
         self.assertIn((folder, ["ci", "release", "dependencies"], "ijing-learning", "android"), entries())
         project = ROOT / "Jenkinsfile" / folder
@@ -78,10 +78,10 @@ class JobDefinitionTest(unittest.TestCase):
         self.assertIn("androidRelease(", release)
         self.assertIn("packageName: 'com.maksonlee.ijinglearning'", release)
         self.assertIn("tracks: ['internal']", release)
-        self.assertIn("releaseStatuses: ['completed', 'draft']", release)
+        self.assertIn("releaseStatuses: ['draft', 'completed']", release)
         self.assertIn("verifyUploadCertificate: true", release)
         self.assertIn("publishListingsWithRelease: true", release)
-        self.assertIn("verifyInternalUpdate: true", release)
+        self.assertNotIn("verifyInternalUpdate", release)
 
     def test_a_jenkinsfile_that_uses_the_library_loads_it(self):
         # groovyc cannot see this: an unloaded step only fails in Jenkins, as "No such property".
