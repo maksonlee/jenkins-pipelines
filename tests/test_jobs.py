@@ -78,7 +78,7 @@ class JobDefinitionTest(unittest.TestCase):
         self.assertIn("androidRelease(", release)
         self.assertIn("packageName: 'com.maksonlee.ijinglearning'", release)
         self.assertIn("tracks: ['internal']", release)
-        self.assertIn("releaseStatuses: ['draft', 'completed']", release)
+        self.assertIn("releaseStatuses: ['completed']", release)
         self.assertIn("verifyUploadCertificate: true", release)
         self.assertIn("publishListingsWithRelease: true", release)
         self.assertNotIn("verifyInternalUpdate", release)
