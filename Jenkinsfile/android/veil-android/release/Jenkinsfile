@@ -81,7 +81,7 @@ install -d /home/administrator/jenkins/android-cache/rust/veil-android/cargo
 python3 -I - "$VERSION_CODE" "$PUBLISH_TO_PLAY" > ../.play-release-notes.json <<'PY'
 import json, pathlib, sys
 notes = {}
-for language in ('en-US', 'zh-TW'):
+for language in ('en-US', 'zh-TW', 'zh-CN'):
     path = pathlib.Path('distribution/google-play') / language / f'release-notes-v{sys.argv[1]}.txt'
     if not path.is_file() or not path.read_text(encoding='utf-8').strip():
         if sys.argv[2] == 'true':
