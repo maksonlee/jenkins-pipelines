@@ -1,4 +1,4 @@
-"""Promote the Wear OS bundle on Internal testing to Wear OS Production in one guarded edit.
+"""Promote the phone bundle on Internal testing to phone Production in one guarded edit.
 
 `check` opens an edit, proves Play's bundle catalog and track inventory, deletes the edit and writes the approval
 text. `submit` repeats the proof in a new edit, stages the Production release and commits it. Managed publishing is
@@ -22,42 +22,42 @@ from play_submission_preflight import (
 )
 
 
-WEAR_NOTES = [
+PHONE_NOTES = [
     {"language": "en-US", "text": (
-        "Amounts from your phone no longer carry a \"From phone\" label. The watch still says when it read AWS "
-        "directly or is showing saved data."
+        "When you edit a budget, you can change its display name and save right away, even offline. The AWS "
+        "account ID and budget name stay fixed; add another budget to follow a different one."
     )},
     {"language": "zh-TW", "text": (
-        "來自手機的金額不再標示「來自手機」。手錶直接查詢 AWS 或顯示已儲存的資料時，仍會標示。"
+        "編輯預算時，修改顯示名稱後就能直接儲存，沒有網路也可以。AWS 帳號 ID 和預算名稱不能修改；要看另一筆預算，請另外新增。"
     )},
 ]
 PRODUCTION = "production"
 WEAR_PRODUCTION = "wear:production"
-SOURCE_SHA = "c562dbd46f548c8958b4d8115ff5e16cbc879c12"
-# Wear OS 1.0.13 no longer labels data from the phone and replaces 1.0.12 (200013); the phone stays at 1.0.12
-# (100013) on Production.
-TRACKS = {WEAR_PRODUCTION: 200014}
-VERSION_NAMES = {WEAR_PRODUCTION: "1.0.13"}
-FORM_FACTOR_NAMES = {WEAR_PRODUCTION: "Wear OS"}
-# Production users update from 1.0.12 and get the notes Wear OS Internal testing has for 1.0.13.
-RELEASE_NOTES = {WEAR_PRODUCTION: WEAR_NOTES}
-# Release #25 built, signed and verified the Wear OS bundle from SOURCE_SHA and #26 committed it to Internal
-# testing. This is the digest #25 archived.
+SOURCE_SHA = "caa39b0c3cf0625b6b12895d16b48c4766c4def0"
+# Phone 1.0.13 keeps a budget's AWS identity fixed when it is edited and replaces 1.0.12 (100013); Wear OS stays at
+# 1.0.13 (200014) on Production.
+TRACKS = {PRODUCTION: 100014}
+VERSION_NAMES = {PRODUCTION: "1.0.13"}
+FORM_FACTOR_NAMES = {PRODUCTION: "Phone"}
+# Production users update from 1.0.12 and get the notes phone Internal testing has for 1.0.13.
+RELEASE_NOTES = {PRODUCTION: PHONE_NOTES}
+# Release #28 built, signed and verified the phone bundle from SOURCE_SHA and #29 (2026-12-15) committed it to
+# Internal testing. This is the digest #28 archived.
 BUNDLE_SHA256 = {
-    200014: "01167c74d3efd9167ca7279bf2a0f1a5c85f5fbd742e0ac05f3fcf99b74f1c39",
+    100014: "4c0654ed631b8434d0f5dd3a8a1f4285b338c5358c741412d4ea725fcc4e9e69",
 }
-BUILT_BY = {WEAR_PRODUCTION: (25, 26)}
-# Release #24 (2026-12-02) committed 200013 to Wear OS Production, and Play made it available on 2026-12-08. The
-# promotion replaces it.
-PREDECESSORS = {WEAR_PRODUCTION: 200013}
-# Every track that holds a release before the promotion. Phone Production stays unchanged. The Open testing tracks
-# are inactive but still list 1.0.4, as the internal publisher records.
+BUILT_BY = {PRODUCTION: (28, 29)}
+# Release #19 (2026-11-26) committed 100013 to phone Production. The promotion replaces it.
+PREDECESSORS = {PRODUCTION: 100013}
+# Every track that holds a release before the promotion. Release #27 (2026-12-08) committed 200014 to Wear OS
+# Production, which stays unchanged. The Open testing tracks are inactive but still list 1.0.4, as the internal
+# publisher records.
 EXPECTED_ACTIVE = {
-    "alpha": 100009, "internal": 100013, "wear:internal": 200014, "beta": 100005, "wear:beta": 200005,
-    PRODUCTION: 100013, **PREDECESSORS,
+    "alpha": 100009, "internal": 100014, "wear:internal": 200014, "beta": 100005, "wear:beta": 200005,
+    WEAR_PRODUCTION: 200014, **PREDECESSORS,
 }
 # The archived lifecycle read must show the promoted bundle published on Internal testing.
-SOURCE_TRACKS = {WEAR_PRODUCTION: "wear:internal"}
+SOURCE_TRACKS = {PRODUCTION: "internal"}
 REPORTED_TRACKS = {
     f"{prefix}{name}" for prefix in ("", "wear:") for name in ("production", "beta", "alpha", "internal")
 }
@@ -83,7 +83,7 @@ def approval_text():
     ]
     return (
         f"Promote {PACKAGE_NAME}: " + "; ".join(parts) + f". Source {SOURCE_SHA}. Play's bundle catalog matched "
-        "the digest in this build. Phone Production and every testing track stay unchanged. Play sends the commit "
+        "the digest in this build. Wear OS Production and every testing track stay unchanged. Play sends the commit "
         "for review, unless it asks for the changes to be sent from Play Console."
     )
 
