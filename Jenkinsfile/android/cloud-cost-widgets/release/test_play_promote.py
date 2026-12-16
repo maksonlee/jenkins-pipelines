@@ -17,9 +17,9 @@ APP_URL = f"https://androidpublisher.googleapis.com/androidpublisher/v3/applicat
 EDIT_ID = "PRIVATE_EDIT"
 EDIT_URL = f"{APP_URL}/edits/{EDIT_ID}"
 COMMIT_URL = f"{EDIT_URL}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW"
-# Phone 1.0.13 replaces 100013 on phone Production; Wear OS Production stays at 200014.
-PHONE = 100014
-PHONE_PREVIOUS = 100013
+# Phone 1.0.14 replaces 100014 on phone Production; Wear OS Production stays at 200014.
+PHONE = 100015
+PHONE_PREVIOUS = 100014
 WEAR = 200014
 WEAR_PREVIOUS = 200013
 ALPHA = 100009
@@ -169,8 +169,8 @@ class PlayPromoteTest(unittest.TestCase):
     def test_approval_names_every_version_digest_build_and_track(self):
         text = promote.approval_text()
         for fact in (
-            PACKAGE, "Phone 1.0.13 (100014) to Production, replacing 100013,", PHONE_DIGEST,
-            "#28", "#29", promote.SOURCE_SHA, "Wear OS Production and every testing track stay unchanged",
+            PACKAGE, "Phone 1.0.14 (100015) to Production, replacing 100014,", PHONE_DIGEST,
+            "#31", "#32", promote.SOURCE_SHA, "Wear OS Production and every testing track stay unchanged",
         ):
             self.assertIn(fact, text)
         self.assertNotIn("(Wear OS)", text)
@@ -201,9 +201,9 @@ class PlayPromoteTest(unittest.TestCase):
         ])
         requests = [call.args[0] for call in self.opener.open.call_args_list]
         self.assertIsNone(requests[4].data)
-        # The release lists only 100014, so 100013 leaves phone Production.
+        # The release lists only 100015, so 100014 leaves phone Production.
         self.assertEqual(json.loads(requests[3].data), {"track": "production", "releases": [{
-            "status": "completed", "versionCodes": ["100014"], "releaseNotes": promote.PHONE_NOTES,
+            "status": "completed", "versionCodes": ["100015"], "releaseNotes": promote.PHONE_NOTES,
         }]})
         # Nothing is uploaded, and neither Wear OS Production nor any testing track is written.
         self.assertFalse(any("/upload/" in url for _, url in self.operations()))

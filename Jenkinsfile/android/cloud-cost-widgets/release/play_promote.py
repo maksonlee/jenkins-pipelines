@@ -24,36 +24,35 @@ from play_submission_preflight import (
 
 PHONE_NOTES = [
     {"language": "en-US", "text": (
-        "When you edit a budget, you can change its display name and save right away, even offline. The AWS "
-        "account ID and budget name stay fixed; add another budget to follow a different one."
+        "The screen for editing a budget is now titled Edit budget instead of Connect a budget."
     )},
     {"language": "zh-TW", "text": (
-        "編輯預算時，修改顯示名稱後就能直接儲存，沒有網路也可以。AWS 帳號 ID 和預算名稱不能修改；要看另一筆預算，請另外新增。"
+        "編輯預算的畫面標題從「連接預算」改為「編輯預算」。"
     )},
 ]
 PRODUCTION = "production"
 WEAR_PRODUCTION = "wear:production"
-SOURCE_SHA = "caa39b0c3cf0625b6b12895d16b48c4766c4def0"
-# Phone 1.0.13 keeps a budget's AWS identity fixed when it is edited and replaces 1.0.12 (100013); Wear OS stays at
-# 1.0.13 (200014) on Production.
-TRACKS = {PRODUCTION: 100014}
-VERSION_NAMES = {PRODUCTION: "1.0.13"}
+SOURCE_SHA = "24b83df21762ab5af35479fb9524fb87d6ec31fe"
+# Phone 1.0.14 titles the edit screen Edit budget and replaces 1.0.13 (100014); Wear OS stays at 1.0.13 (200014) on
+# Production until its own 1.0.14 promotion.
+TRACKS = {PRODUCTION: 100015}
+VERSION_NAMES = {PRODUCTION: "1.0.14"}
 FORM_FACTOR_NAMES = {PRODUCTION: "Phone"}
-# Production users update from 1.0.12 and get the notes phone Internal testing has for 1.0.13.
+# Production users update from 1.0.13 and get the notes phone Internal testing has for 1.0.14.
 RELEASE_NOTES = {PRODUCTION: PHONE_NOTES}
-# Release #28 built, signed and verified the phone bundle from SOURCE_SHA and #29 (2026-12-15) committed it to
-# Internal testing. This is the digest #28 archived.
+# Release #31 built, signed and verified the phone bundle from SOURCE_SHA and #32 (2026-12-16) committed it to
+# Internal testing. This is the digest #31 archived.
 BUNDLE_SHA256 = {
-    100014: "4c0654ed631b8434d0f5dd3a8a1f4285b338c5358c741412d4ea725fcc4e9e69",
+    100015: "3c3fb4ac7e0b1145d8940ea8d288d6ae2c6de49a86f3062f19880bad86abdce7",
 }
-BUILT_BY = {PRODUCTION: (28, 29)}
-# Release #19 (2026-11-26) committed 100013 to phone Production. The promotion replaces it.
-PREDECESSORS = {PRODUCTION: 100013}
+BUILT_BY = {PRODUCTION: (31, 32)}
+# Release #30 (2026-12-15) committed 100014 to phone Production. The promotion replaces it.
+PREDECESSORS = {PRODUCTION: 100014}
 # Every track that holds a release before the promotion. Release #27 (2026-12-08) committed 200014 to Wear OS
 # Production, which stays unchanged. The Open testing tracks are inactive but still list 1.0.4, as the internal
 # publisher records.
 EXPECTED_ACTIVE = {
-    "alpha": 100009, "internal": 100014, "wear:internal": 200014, "beta": 100005, "wear:beta": 200005,
+    "alpha": 100009, "internal": 100015, "wear:internal": 200014, "beta": 100005, "wear:beta": 200005,
     WEAR_PRODUCTION: 200014, **PREDECESSORS,
 }
 # The archived lifecycle read must show the promoted bundle published on Internal testing.
