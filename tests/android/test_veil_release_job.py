@@ -7,6 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 JOB = (ROOT / "Jenkinsfile/android/veil-android/release/Jenkinsfile").read_text(encoding="utf-8")
+UPLOAD = (ROOT / "vars/playUpload.groovy").read_text(encoding="utf-8")
 NATIVE = "--manifest-path native/message-crypto/Cargo.toml --workspace --locked --offline --jobs 1"
 
 
@@ -51,6 +52,46 @@ class VeilReleaseJobTest(unittest.TestCase):
         # veil-android plan phase 6m: the release guide says the job checks the upload certificate.
         verify = JOB[JOB.index("androidBundle.verify("):]
         self.assertIn("certificateVaultPath: env.UPLOAD_KEY_VAULT_PATH", verify[:verify.index(")")])
+
+    def test_the_listing_mode_builds_nothing_and_reads_no_upload_key(self):
+        # veil-android DEC-SRC-526: PLAY_TRACK listing only lays out and replaces the store listing.
+        self.assertIn("choices: ['alpha', 'listing']", JOB)
+        skip = "when { expression { params.PLAY_TRACK != 'listing' } }"
+        for stage in ("stage('Test, lint and build the unsigned bundle')", "stage('Sign and verify')"):
+            start = JOB.index(stage)
+            self.assertIn(skip, JOB[start:start + 150], stage)
+        self.assertLess(JOB.index("stage('Sign and verify')"), JOB.index("withVault("))
+        for stage in ("stage('Approve Google Play upload')", "stage('Publish to Google Play')"):
+            start = JOB.index(stage)
+            self.assertIn("params.PUBLISH_TO_PLAY && params.PLAY_TRACK != 'listing'", JOB[start:start + 200], stage)
+        notes = JOB.index("# The notes Play will show for this version")
+        self.assertIn('if [[ "$PLAY_TRACK" == listing ]]; then\n  exit 0\nfi', JOB[notes - 200:notes])
+
+    def test_the_store_listing_changes_only_after_an_approval_that_names_its_plan(self):
+        layout = JOB.index("stage('Lay out the store listing')")
+        self.assertIn("source/scripts/play-listing.py source/distribution/google-play .ci/play-listing", JOB[layout:])
+        self.assertIn("playUpload.planStoreListing(metadataRoot: '.ci/play-listing')", JOB[layout:])
+        self.assertIn("archiveArtifacts artifacts: '.ci/play/store-listing-plan.json'", JOB[layout:])
+        approve = JOB.index("stage('Approve the store listing')")
+        update = JOB.index("stage('Update the store listing')")
+        approval = JOB[approve:update]
+        for named in ("${env.RELEASE_COMMIT}", "${env.CI_JOB} #${params.CI_BUILD} passed",
+                      "${env.PLAY_LISTING_PLAN_SHA256}", "${env.PLAY_LISTING_SUMMARY}", "for review"):
+            self.assertIn(named, approval)
+        self.assertIn("params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'listing'", approval)
+        self.assertIn("params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'listing'", JOB[update:update + 200])
+        self.assertEqual(JOB.count("playUpload.storeListing("), 1)
+        self.assertGreater(JOB.index("playUpload.storeListing("), update)
+        self.assertIn("planSha256: env.PLAY_LISTING_PLAN_SHA256", JOB[update:])
+
+    def test_only_the_listing_update_reads_the_play_service_account(self):
+        plan = UPLOAD[UPLOAD.index("def planStoreListing("):UPLOAD.index("def storeListing(")]
+        apply = UPLOAD[UPLOAD.index("def storeListing("):]
+        self.assertNotIn("withPlayService", plan)
+        self.assertIn("withPlayService {", apply)
+        self.assertIn("play_store_listing.py apply", apply)
+        self.assertIn('rm -f -- "$play_json"', apply)
+        self.assertIn("!(cfg.planSha256 ==~ /^[0-9a-f]{64}$/)", apply)
 
     def test_no_step_builds_the_debug_manifest(self):
         # Each build type's unit tests declare that build type's merged manifest as an input.

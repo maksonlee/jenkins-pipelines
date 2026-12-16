@@ -11,6 +11,11 @@
 // only with PUBLISH_TO_PLAY and after a manual approval, one Play edit with the bundle and the release notes.
 // Emulator flows and the phone check stay outside the job. It releases only a commit for which the named
 // android/veil-android/ci build passed, by the record that build archives on success (veil-android plan phase 6m).
+//
+// PLAY_TRACK listing builds nothing and reads no signing material: it lays out the store listing of the commit's
+// distribution/google-play with the repository's scripts/play-listing.py (text, phone screenshots and contact
+// details; DEC-SRC-526), archives the plan, and only with PUBLISH_TO_PLAY and after an approval that names the plan's
+// SHA-256 replaces what differs on Play in one edit, which goes to review.
 pipeline {
     agent none
 
@@ -25,12 +30,13 @@ pipeline {
         string(name: 'GIT_REF', defaultValue: 'main', trim: true,
                 description: 'main, or a full commit SHA already on main')
         string(name: 'VERSION_CODE', defaultValue: '', trim: true,
-                description: 'Play version code, above every code ever uploaded for this app')
+                description: 'Play version code, above every code ever uploaded for this app; not used by listing')
         string(name: 'CI_BUILD', defaultValue: '', trim: true,
                 description: 'The android/veil-android/ci build that passed for this commit')
         booleanParam(name: 'PUBLISH_TO_PLAY', defaultValue: false,
                 description: 'Upload after the manual approval; unchecked only builds, signs and verifies')
-        choice(name: 'PLAY_TRACK', choices: ['alpha'], description: 'alpha is Closed testing - Alpha')
+        choice(name: 'PLAY_TRACK', choices: ['alpha', 'listing'],
+                description: 'alpha is Closed testing - Alpha; listing updates only the store listing, from distribution/google-play')
         choice(name: 'PLAY_RELEASE_STATUS', choices: ['completed', 'draft'], description: 'Release status on the track')
     }
 
@@ -48,13 +54,13 @@ pipeline {
                 stage('Checkout') {
                     steps {
                         script {
-                            if (!(params.VERSION_CODE ==~ /[1-9][0-9]{0,6}/)) {
+                            if (params.PLAY_TRACK != 'listing' && !(params.VERSION_CODE ==~ /[1-9][0-9]{0,6}/)) {
                                 error('VERSION_CODE must be a positive number')
                             }
                             if (!(params.CI_BUILD ==~ /[1-9][0-9]{0,6}/)) {
                                 error('CI_BUILD must name the android/veil-android/ci build of this commit')
                             }
-                            if (!(params.PLAY_TRACK in ['alpha']) || !(params.PLAY_RELEASE_STATUS in ['completed', 'draft'])) {
+                            if (!(params.PLAY_TRACK in ['alpha', 'listing']) || !(params.PLAY_RELEASE_STATUS in ['completed', 'draft'])) {
                                 error('Choose a supported track and release status')
                             }
                             env.VERSION_CODE = params.VERSION_CODE
@@ -73,9 +79,12 @@ pipeline {
                             }
                         }
                         dir('source') {
-                            withEnv(["PUBLISH_TO_PLAY=${params.PUBLISH_TO_PLAY}"]) {
+                            withEnv(["PUBLISH_TO_PLAY=${params.PUBLISH_TO_PLAY}", "PLAY_TRACK=${params.PLAY_TRACK}"]) {
                                 sh '''#!/bin/bash
 set -euo pipefail
+if [[ "$PLAY_TRACK" == listing ]]; then
+  exit 0
+fi
 install -d /home/administrator/jenkins/android-cache/rust/veil-android/cargo
 # The notes Play will show for this version, one file per language.
 python3 -I - "$VERSION_CODE" "$PUBLISH_TO_PLAY" > ../.play-release-notes.json <<'PY'
@@ -98,12 +107,32 @@ PY
                             }
                         }
                         script {
-                            currentBuild.description = "veil-android v${params.VERSION_CODE} ${env.RELEASE_COMMIT.take(12)}"
+                            currentBuild.description = params.PLAY_TRACK == 'listing' ?
+                                    "veil-android store listing ${env.RELEASE_COMMIT.take(12)}" :
+                                    "veil-android v${params.VERSION_CODE} ${env.RELEASE_COMMIT.take(12)}"
                         }
                     }
                 }
 
+                stage('Lay out the store listing') {
+                    when { expression { params.PLAY_TRACK == 'listing' } }
+                    steps {
+                        script {
+                            env.PLAY_LISTING_SUMMARY = sh(returnStdout: true, script: '''#!/bin/bash
+set -euo pipefail
+python3 -I source/scripts/play-listing.py source/distribution/google-play .ci/play-listing | paste -sd ';' - | sed 's/;/; /g'
+''').trim()
+                            env.PLAY_LISTING_WEBSITE = readFile('.ci/play-listing/contact-website.txt').trim()
+                            env.PLAY_LISTING_PLAN_SHA256 = playUpload.planStoreListing(metadataRoot: '.ci/play-listing')
+                            echo "Store listing plan SHA-256 ${env.PLAY_LISTING_PLAN_SHA256}: ${env.PLAY_LISTING_SUMMARY}"
+                        }
+                        archiveArtifacts artifacts: '.ci/play/store-listing-plan.json', fingerprint: true
+                        stash name: 'store-listing', includes: '.ci/play-listing/**'
+                    }
+                }
+
                 stage('Test, lint and build the unsigned bundle') {
+                    when { expression { params.PLAY_TRACK != 'listing' } }
                     options { timeout(time: 120, unit: 'MINUTES') }
                     steps {
                         script {
@@ -153,6 +182,7 @@ cargo clippy --manifest-path native/message-crypto/Cargo.toml --workspace --lock
                 }
 
                 stage('Sign and verify') {
+                    when { expression { params.PLAY_TRACK != 'listing' } }
                     options { timeout(time: 20, unit: 'MINUTES') }
                     steps {
                         script {
@@ -201,7 +231,7 @@ python3 -I source/scripts/verify-play-internal.py --bundle "$SIGNED_AAB" --bundl
         }
 
         stage('Approve Google Play upload') {
-            when { expression { params.PUBLISH_TO_PLAY } }
+            when { expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK != 'listing' } }
             options { timeout(time: 60, unit: 'MINUTES') }
             steps {
                 input message: "Upload ${env.PACKAGE} ${env.RELEASE_VERSION_NAME} (${params.VERSION_CODE}) from " +
@@ -215,7 +245,7 @@ python3 -I source/scripts/verify-play-internal.py --bundle "$SIGNED_AAB" --bundl
 
         stage('Publish to Google Play') {
             agent { label 'ssh-agent-with-docker' }
-            when { beforeAgent true; expression { params.PUBLISH_TO_PLAY } }
+            when { beforeAgent true; expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK != 'listing' } }
             options { timeout(time: 30, unit: 'MINUTES') }
             steps {
                 script {
@@ -229,6 +259,33 @@ python3 -I source/scripts/verify-play-internal.py --bundle "$SIGNED_AAB" --bundl
                         releaseStatus: params.PLAY_RELEASE_STATUS,
                         expectedSha256: env.RELEASE_AAB_SHA256
                     )
+                }
+            }
+        }
+
+        stage('Approve the store listing') {
+            when { expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'listing' } }
+            options { timeout(time: 60, unit: 'MINUTES') }
+            steps {
+                input message: "Replace the Google Play store listing of ${env.PACKAGE} with the one of " +
+                        "${env.RELEASE_COMMIT}, which ${env.CI_JOB} #${params.CI_BUILD} passed: " +
+                        "${env.PLAY_LISTING_SUMMARY}, website ${env.PLAY_LISTING_WEBSITE}, listing plan SHA-256 " +
+                        "${env.PLAY_LISTING_PLAN_SHA256}? Only the text, phone screenshots and contact details that " +
+                        'differ change; the icon, the feature graphic, other languages and every track stay as they are. ' +
+                        'The commit sends these changes, and any others waiting in Play Console, for review.'
+            }
+        }
+
+        stage('Update the store listing') {
+            agent { label 'ssh-agent-with-docker' }
+            when { beforeAgent true; expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'listing' } }
+            options { timeout(time: 30, unit: 'MINUTES') }
+            steps {
+                deleteDir()
+                unstash 'store-listing'
+                script {
+                    playUpload.storeListing(packageName: env.PACKAGE, metadataRoot: '.ci/play-listing',
+                            planSha256: env.PLAY_LISTING_PLAN_SHA256)
                 }
             }
         }

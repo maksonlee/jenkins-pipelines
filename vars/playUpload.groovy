@@ -13,6 +13,8 @@
 //   verifyInternalUpdate, previousInternalVersionCode, previousInternalAabSha256   guarded existing Internal release update
 //   updateInternalDescriptions, previousInternalListingSha256   allow approved description changes during a guarded update
 //   listingDraft, planSha256, metadataRoot, packageName   listing operation for the specified existing Internal release
+// planStoreListing and storeListing replace a published app's listing text, phone screenshots and contact details
+// in one edit of their own, outside any release (play_store_listing.py; used by android/veil-android/release).
 // Every value is passed explicitly: a job's first build has no parameter environment variables.
 
 def call(Map cfg) {
@@ -132,6 +134,54 @@ set -euo pipefail
 printf %s "$PLAY_SERVICE_JSON_B64" | sed 's/^data:[^,]*,//' | tr -d '\r\n ' | base64 -d | \\
     python3 .ci/play/play_data_safety.py save "$PLAY_DATA_SAFETY_PATH" "$PLAY_PRIVACY_POLICY_URL" \\
         "$PLAY_PACKAGE_NAME" "$PLAY_DATA_SAFETY_SHA256"
+'''
+        }
+    }
+}
+
+def loadStoreListingTools() {
+    ['play_api.py', 'play_upload.py', 'play_draft_listing.py', 'play_default_listing.py', 'play_store_listing.py'].each { name ->
+        writeFile file: ".ci/play/${name}", text: libraryResource("play/${name}")
+    }
+}
+
+// Writes the plan to .ci/play/store-listing-plan.json and returns its SHA-256, for the approval to name.
+def planStoreListing(Map cfg) {
+    if (!cfg.metadataRoot) {
+        error 'playUpload: the store listing plan requires a metadata directory'
+    }
+    loadStoreListingTools()
+    return withEnv(["PLAY_METADATA_ROOT=${cfg.metadataRoot}"]) {
+        sh(returnStdout: true, script: '''#!/bin/bash
+set -euo pipefail
+python3 .ci/play/play_store_listing.py plan "$PLAY_METADATA_ROOT" > .ci/play/store-listing-plan.json
+sha256sum .ci/play/store-listing-plan.json | cut -d ' ' -f 1
+''').trim()
+    }
+}
+
+// Call only after the approval that names the plan's SHA-256: the files must still match it.
+def storeListing(Map cfg) {
+    if (!cfg.packageName || !cfg.metadataRoot || !(cfg.planSha256 ==~ /^[0-9a-f]{64}$/)) {
+        error 'playUpload: the store listing requires a package, metadata directory and approved plan checksum'
+    }
+    loadStoreListingTools()
+    withEnv([
+        "PLAY_PACKAGE_NAME=${cfg.packageName}",
+        "PLAY_METADATA_ROOT=${cfg.metadataRoot}",
+        "PLAY_LISTING_PLAN_SHA256=${cfg.planSha256}"
+    ]) {
+        withPlayService {
+            sh '''#!/bin/bash
+set -euo pipefail
+umask 077
+: "${PLAY_SERVICE_JSON_B64:?ERROR: PLAY_SERVICE_JSON_B64 is empty or unset}"
+play_json=$(mktemp /dev/shm/play-service.XXXXXX) # tmpfs, never the workspace disk
+trap 'rm -f -- "$play_json"' EXIT
+printf %s "${PLAY_SERVICE_JSON_B64}" | sed 's/^data:[^,]*,//' | tr -d '\r\n ' | base64 -d > "$play_json"
+unset PLAY_SERVICE_JSON_B64
+python3 .ci/play/play_store_listing.py apply "$play_json" "$PLAY_PACKAGE_NAME" "$PLAY_METADATA_ROOT" \
+  "$PLAY_LISTING_PLAN_SHA256"
 '''
         }
     }
