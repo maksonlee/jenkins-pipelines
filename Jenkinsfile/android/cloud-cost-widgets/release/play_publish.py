@@ -1,4 +1,4 @@
-"""Advance phone Internal testing to 100015 in one guarded edit; every other track stays unchanged."""
+"""Advance Wear OS Internal testing to 200015 in one guarded edit; every other track stays unchanged."""
 
 import hashlib
 import json
@@ -22,38 +22,39 @@ from play_submission_preflight import (
 from verify_submission_artifacts import ArtifactVerificationError, load_release_bundles, read_archive
 
 
-PHONE_NOTES = [
+WEAR_NOTES = [
     {"language": "en-US", "text": (
-        "The screen for editing a budget is now titled Edit budget instead of Connect a budget."
+        "When you enter watch credentials for a budget, its AWS account ID and budget name stay fixed; only the "
+        "display name can change. Add another budget to follow a different one."
     )},
     {"language": "zh-TW", "text": (
-        "編輯預算的畫面標題從「連接預算」改為「編輯預算」。"
+        "為預算輸入手錶憑證時，AWS 帳號 ID 和預算名稱不能修改，只能改顯示名稱。要看另一筆預算，請另外新增。"
     )},
 ]
 PHONE_ALPHA = "alpha"
 PHONE_INTERNAL = "internal"
 WEAR_INTERNAL = "wear:internal"
-PHONE_VERSION_NAME = "1.0.14"
-# Phone 1.0.14 titles the edit screen Edit budget and ships alone; Wear OS stays at 1.0.13 until its own run.
-TRACKS = {PHONE_INTERNAL: 100015}
-FORM_FACTORS = {PHONE_INTERNAL: "phone"}
-SIGNED_DIGEST_PARAMETERS = {PHONE_INTERNAL: "SIGNED_PHONE_SHA256"}
+WEAR_VERSION_NAME = "1.0.14"
+# Wear OS 1.0.14 keeps a budget's AWS identity fixed when it is edited and ships alone; the phone stays at 1.0.14.
+TRACKS = {WEAR_INTERNAL: 200015}
+FORM_FACTORS = {WEAR_INTERNAL: "wear"}
+SIGNED_DIGEST_PARAMETERS = {WEAR_INTERNAL: "SIGNED_WEAR_SHA256"}
 # The alpha-status run of android/cloud-cost-widgets/release #2 (2026-11-24) read phone Alpha 100009 as published,
-# #29 (2026-12-15) committed phone Internal 100014 (1.0.13) and #26 (2026-12-08) Wear OS Internal 200014 (1.0.13).
-# Phone Alpha and Wear OS Internal testing are guarded and left unchanged.
-PREDECESSORS = {PHONE_INTERNAL: 100014}
-UNCHANGED_TESTING = {PHONE_ALPHA: 100009, WEAR_INTERNAL: 200014}
-RELEASE_NOTES = {PHONE_INTERNAL: PHONE_NOTES}
+# #26 (2026-12-08) committed Wear OS Internal 200014 (1.0.13) and #32 (2026-12-16) phone Internal 100015 (1.0.14).
+# The phone tracks are guarded and left unchanged.
+PREDECESSORS = {WEAR_INTERNAL: 200014}
+UNCHANGED_PHONE = {PHONE_ALPHA: 100009, PHONE_INTERNAL: 100015}
+RELEASE_NOTES = {WEAR_INTERNAL: WEAR_NOTES}
 # Build #22's edit inventory also listed 1.0.4 on both Open testing tracks. Play Console shows the phone track
 # paused with that release superseded and the Wear OS track inactive. This release leaves both unchanged.
 INACTIVE_OPEN_TESTING = {"beta": 100005, "wear:beta": 200005}
-# Release #30 (2026-12-15) promoted phone 100014 to Production and #27 (2026-12-08) Wear OS 200014. Both stay
-# unchanged here; phone Production moves to 100015 in a later production-submit run.
-UNCHANGED_PRODUCTION = {"production": 100014, "wear:production": 200014}
-EXPECTED_ACTIVE = {**UNCHANGED_TESTING, **INACTIVE_OPEN_TESTING, **UNCHANGED_PRODUCTION, **PREDECESSORS}
+# Release #33 (2026-12-16) promoted phone 100015 to Production and #27 (2026-12-08) Wear OS 200014. Both stay
+# unchanged here; Wear OS Production moves to 200015 in a later production-submit run.
+UNCHANGED_PRODUCTION = {"production": 100015, "wear:production": 200014}
+EXPECTED_ACTIVE = {**UNCHANGED_PHONE, **INACTIVE_OPEN_TESTING, **UNCHANGED_PRODUCTION, **PREDECESSORS}
 # The tracks whose lifecycle the archived status read covers; all of them hold a release. The others, including
 # both Production tracks, are proven by the fresh edit inventory, which is compared exactly before any write.
-GUARDED_TRACKS = (*UNCHANGED_TESTING, *TRACKS)
+GUARDED_TRACKS = (*UNCHANGED_PHONE, *TRACKS)
 REPORTED_TRACKS = {
     f"{prefix}{name}" for prefix in ("", "wear:") for name in ("production", "beta", "alpha", "internal")
 }
@@ -489,7 +490,7 @@ def run_publish(input_directory, encoded, release_inputs):
         "package_name": PACKAGE_NAME,
         "source_sha": None,
         "source_pipeline_sha": None,
-        "version_names": {"phone": PHONE_VERSION_NAME},
+        "version_names": {"wear": WEAR_VERSION_NAME},
         "build_number": None,
         "candidates": {track: {"version_code": code, "sha256": None} for track, code in TRACKS.items()},
         "predecessor_version_codes": dict(PREDECESSORS),
