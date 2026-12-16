@@ -14,8 +14,8 @@ from pathlib import Path
 
 
 PACKAGE = 'com.maksonlee.cloudcost.aws'
-PHONE_VERSION_NAME = '1.0.13'
-PHONE_VERSION_CODE = '100014'
+PHONE_VERSION_NAME = '1.0.14'
+PHONE_VERSION_CODE = '100015'
 PHONE_BUNDLE_FILENAME = f'phone-{PHONE_VERSION_NAME}-{PHONE_VERSION_CODE}.aab'
 # Form factor, Gradle output, version name, version code and archived name, in archive order. This release ships
 # the phone bundle alone; Wear OS stays at 1.0.13 (200014).

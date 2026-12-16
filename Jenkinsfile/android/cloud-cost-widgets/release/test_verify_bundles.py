@@ -107,12 +107,12 @@ class ReleaseArchiveTest(unittest.TestCase):
         tool.write_bytes(b'bundletool fixture')
         self.enterContext(patch.multiple(verifier, BUNDLETOOL=tool, BUNDLETOOL_SHA=verifier.sha256(tool)))
         self.enterContext(patch.dict('os.environ', {
-            'PRODUCT_SHA': self.source_commit, 'PHONE_VERSION_NAME': '1.0.13', 'PHONE_VERSION_CODE': '100014',
+            'PRODUCT_SHA': self.source_commit, 'PHONE_VERSION_NAME': '1.0.14', 'PHONE_VERSION_CODE': '100015',
         }))
 
     def verified(self, form_factor):
         self.assertEqual(form_factor, 'phone')
-        fields = verify_manifest(manifest('100014', '26', '36', version='1.0.13'), '1.0.13', '100014', 'phone')
+        fields = verify_manifest(manifest('100015', '26', '36', version='1.0.14'), '1.0.14', '100015', 'phone')
         return fields | {
             'sha256': verifier.sha256(self.bundles[form_factor]),
             'upload_certificate_sha256': self.upload_certificate,
@@ -121,17 +121,17 @@ class ReleaseArchiveTest(unittest.TestCase):
     def test_only_the_phone_bundle_is_released(self):
         self.assertEqual([entry[0] for entry in verifier.RELEASE_BUNDLES], ['phone'])
         self.assertEqual(verifier.RELEASE_BUNDLES[0][1], 'apps/aws/build/outputs/bundle/release/aws-release.aab')
-        self.assertEqual((verifier.PHONE_VERSION_NAME, verifier.PHONE_VERSION_CODE), ('1.0.13', '100014'))
+        self.assertEqual((verifier.PHONE_VERSION_NAME, verifier.PHONE_VERSION_CODE), ('1.0.14', '100015'))
 
     def test_the_phone_bundle_is_verified_and_archived(self):
         results = {form_factor: self.verified(form_factor) for form_factor in ('phone',)}
         with patch.object(verifier, 'verify_bundle', side_effect=lambda bundle, form_factor, *_: results[form_factor]) as verify:
             verifier.archive_release_bundles(self.root, self.evidence)
         self.assertEqual([call.args for call in verify.call_args_list], [
-            (self.bundles['phone'], 'phone', '1.0.13', '100014', self.upload_certificate),
+            (self.bundles['phone'], 'phone', '1.0.14', '100015', self.upload_certificate),
         ])
         archive = self.evidence / 'bundles'
-        names = {'phone': 'phone-1.0.13-100014.aab'}
+        names = {'phone': 'phone-1.0.14-100015.aab'}
         self.assertEqual({path.name for path in archive.iterdir()}, {*names.values(), 'SHA256SUMS'})
         for form_factor, name in names.items():
             self.assertEqual((archive / name).read_bytes(), self.bundles[form_factor].read_bytes())
@@ -143,7 +143,7 @@ class ReleaseArchiveTest(unittest.TestCase):
         self.assertEqual(report['bundles'], [results[form_factor] | {'file': names[form_factor]} for form_factor in names])
 
     def test_rejects_a_configured_version_that_differs_from_the_pinned_release(self):
-        with patch.dict('os.environ', {'PHONE_VERSION_CODE': '100013'}), patch.object(verifier, 'verify_bundle') as verify:
+        with patch.dict('os.environ', {'PHONE_VERSION_CODE': '100014'}), patch.object(verifier, 'verify_bundle') as verify:
             with self.assertRaisesRegex(VerificationError, 'pinned release'):
                 verifier.archive_release_bundles(self.root, self.evidence)
         verify.assert_not_called()

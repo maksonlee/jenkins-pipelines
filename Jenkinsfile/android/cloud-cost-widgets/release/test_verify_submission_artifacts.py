@@ -8,7 +8,7 @@ from unittest.mock import patch
 import verify_submission_artifacts as verifier
 
 
-PHONE_FILE = 'phone-1.0.13-100014.aab'
+PHONE_FILE = 'phone-1.0.14-100015.aab'
 
 
 class SubmissionArtifactTest(unittest.TestCase):
@@ -37,7 +37,7 @@ class SubmissionArtifactTest(unittest.TestCase):
             'bundletool_sha256': verifier.BUNDLETOOL_SHA,
             'bundles': [
                 {
-                    'package': 'com.maksonlee.cloudcost.aws', 'version_name': '1.0.13', 'version_code': '100014',
+                    'package': 'com.maksonlee.cloudcost.aws', 'version_name': '1.0.14', 'version_code': '100015',
                     'min_sdk': '26', 'target_sdk': '36', 'form_factor': 'phone', 'sha256': self.digests['phone'],
                     'upload_certificate_sha256': self.upload_certificate, 'file': PHONE_FILE,
                 },
@@ -161,5 +161,5 @@ class SubmissionArtifactTest(unittest.TestCase):
         self.assertEqual(report['source_commit'], self.source_commit)
         self.assertEqual(report['source_pipeline_commit'], self.pipeline_commit)
         self.assertEqual(report['source_build'], 19)
-        self.assertEqual(report['version_names'], {'phone': '1.0.13'})
-        self.assertEqual(report['bundle_sha256'], {'100014': self.digests['phone']})
+        self.assertEqual(report['version_names'], {'phone': '1.0.14'})
+        self.assertEqual(report['bundle_sha256'], {'100015': self.digests['phone']})

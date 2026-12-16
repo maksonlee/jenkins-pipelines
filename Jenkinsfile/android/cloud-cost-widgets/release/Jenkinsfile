@@ -29,12 +29,12 @@ pipeline {
     }
 
     environment {
-        // Phone 1.0.13 ships alone: only the phone bundle is built, verified and submitted. Wear OS stays at 1.0.13
+        // Phone 1.0.14 ships alone: only the phone bundle is built, verified and submitted. Wear OS stays at 1.0.13
         // (200014) on Internal testing and Production, and phone Closed testing Alpha is unchanged.
         // production-submit does not use these values: play_promote.py names the bundles it promotes.
-        PRODUCT_SHA = 'caa39b0c3cf0625b6b12895d16b48c4766c4def0'
-        PHONE_VERSION_NAME = '1.0.13'
-        PHONE_VERSION_CODE = '100014'
+        PRODUCT_SHA = '24b83df21762ab5af35479fb9524fb87d6ec31fe'
+        PHONE_VERSION_NAME = '1.0.14'
+        PHONE_VERSION_CODE = '100015'
         RELEASE_TOOLS = 'Jenkinsfile/android/cloud-cost-widgets/release'
     }
 
@@ -206,7 +206,7 @@ python3 "$RELEASE_TOOLS/verify_submission_artifacts.py" signed-input/release-evi
                 // Shorter than the publisher's 30-minute limit on the age of the preflight's Play status read.
                 timeout(time: 25, unit: 'MINUTES') {
                     input message: "Submit phone ${env.PHONE_VERSION_NAME} (${env.PHONE_VERSION_CODE}) of " +
-                            "com.maksonlee.cloudcost.aws to Internal testing, replacing 100013? Source " +
+                            "com.maksonlee.cloudcost.aws to Internal testing, replacing 100014? Source " +
                             "${env.PRODUCT_SHA}, preflight build #${params.SIGNED_BUILD}, AAB SHA-256 " +
                             "${env.SIGNED_PHONE_SHA256}. Every Wear OS track, phone Closed testing and phone " +
                             "Production stay unchanged."
@@ -246,8 +246,8 @@ python3 "$RELEASE_TOOLS/play_promote.py" submit release-evidence/alpha-status.js
             steps {
                 script {
                     writeFile file: 'release-evidence/release-sequencing.txt', text:
-                            'The requested release target is Internal testing for the phone app, version 100013 to 100014.\n' +
-                            'Phone Closed testing Alpha 100009, phone Production 100013, Wear OS Internal testing 200014 and Wear OS Production 200014 stay unchanged.\n' +
+                            'The requested release target is Internal testing for the phone app, version 100014 to 100015.\n' +
+                            'Phone Closed testing Alpha 100009, phone Production 100014, Wear OS Internal testing 200014 and Wear OS Production 200014 stay unchanged.\n' +
                             'Open evidence includes intended review access, live AWS, physical devices, Play-installed pairing, and final listing and privacy declarations.\n'
                     writeFile file: 'release-evidence/internal-submit.json', text:
                             '{"result":"outcome-unavailable","reason":"verify-live-state-before-any-other-submission"}\n'

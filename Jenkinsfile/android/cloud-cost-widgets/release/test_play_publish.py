@@ -22,17 +22,17 @@ UPLOAD_URL = (
 COMMIT_URL = f"{EDIT_URL}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW"
 PHONE_TRACK = "internal"
 WEAR_TRACK = "wear:internal"
-# This release ships phone 1.0.13 alone. Wear OS stays at 200014 on Internal testing and Production, phone Alpha
-# at 100009 and phone Production at 100013.
-PHONE = 100014
-PHONE_PREDECESSOR = 100013
-PHONE_PRODUCTION = 100013
+# This release ships phone 1.0.14 alone. Wear OS stays at 200014 on Internal testing and Production, phone Alpha
+# at 100009 and phone Production at 100014.
+PHONE = 100015
+PHONE_PREDECESSOR = 100014
+PHONE_PRODUCTION = 100014
 WEAR = 200014
 WEAR_PRODUCTION = 200014
 ALPHA = 100009
 PHONE_BETA = 100005
 WEAR_BETA = 200005
-PHONE_BUNDLE = b"verified test phone bytes for 1.0.13"
+PHONE_BUNDLE = b"verified test phone bytes for 1.0.14"
 PHONE_DIGEST = hashlib.sha256(PHONE_BUNDLE).hexdigest()
 RELEASE_INPUTS = {
     "PRODUCT_SHA": "a" * 40,
@@ -195,7 +195,7 @@ class PlayPublishTest(unittest.TestCase):
         report = self.run_with(*completed_precommit(), response({"id": EDIT_ID}), live(PHONE_TRACK, PHONE))
 
         self.assertEqual(report["result"], "committed")
-        self.assertEqual(report["version_names"], {"phone": "1.0.13"})
+        self.assertEqual(report["version_names"], {"phone": "1.0.14"})
         self.assertEqual(report["build_number"], 19)
         self.assertEqual(report["candidates"], {PHONE_TRACK: {"version_code": PHONE, "sha256": PHONE_DIGEST}})
         self.loader.assert_called_once_with(
@@ -230,7 +230,7 @@ class PlayPublishTest(unittest.TestCase):
         self.assertEqual(requests[3].get_header("Content-type"), "application/octet-stream")
         self.assertEqual(json.loads(requests[4].data), {
             "track": "internal",
-            "releases": [{"versionCodes": ["100014"], "status": "completed", "releaseNotes": publish.PHONE_NOTES}],
+            "releases": [{"versionCodes": ["100015"], "status": "completed", "releaseNotes": publish.PHONE_NOTES}],
         })
         self.assertIsNone(requests[5].data)
         # No Wear OS track and no other phone track is ever written.
