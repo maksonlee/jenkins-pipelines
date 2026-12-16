@@ -29,9 +29,13 @@ pipeline {
     }
 
     environment {
-        // Wear OS 1.0.14 ships alone: only the Wear OS bundle is built, verified and submitted. The phone app stays
-        // at 1.0.14 (100015) on Internal testing and Production, and every other phone track is unchanged.
-        // production-submit does not use these values: play_promote.py names the bundles it promotes.
+        // No release is pending: phone 1.0.14 (100015) and Wear OS 1.0.14 (200015) are on Production since
+        // 2026-12-16, so only alpha-status runs. To ship the next version, point the values below, the bundle
+        // verifiers and the Play tools at it, then set RELEASE_PENDING to 'true'; set it back to 'false' once its
+        // Production promotion is done.
+        RELEASE_PENDING = 'false'
+        // The last release: Wear OS 1.0.14 shipped alone, so only the Wear OS bundle was built, verified and
+        // submitted. production-submit does not use these values: play_promote.py names the bundles it promotes.
         PRODUCT_SHA = '24b83df21762ab5af35479fb9524fb87d6ec31fe'
         WEAR_VERSION_NAME = '1.0.14'
         WEAR_VERSION_CODE = '200015'
@@ -50,6 +54,11 @@ pipeline {
                             }
                             if (params.MODE == 'internal-submit' && !(params.SIGNED_BUILD ==~ /[1-9][0-9]{0,7}/)) {
                                 error('Provide the internal-preflight build number to submit')
+                            }
+                            // Stops before any checkout, signing key or Play access.
+                            if (params.MODE != 'alpha-status' && env.RELEASE_PENDING != 'true') {
+                                error('No release is pending, so only alpha-status runs. Point the release at the next ' +
+                                        'version and set RELEASE_PENDING first.')
                             }
                         }
                         deleteDir()

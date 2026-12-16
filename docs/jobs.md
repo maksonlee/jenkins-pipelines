@@ -33,7 +33,9 @@ Jobs that do not follow the layout yet:
 - `android/gst-stream-wall/release`: has the new path but keeps its own Jenkinsfile, with promotion, listing-only and
   qualification gates.
 - `android/cloud-cost-widgets/release`: has the new path but keeps its own Jenkinsfile and Play tools, with
-  `alpha-status`, `internal-preflight`, `internal-submit` and `production-submit` modes. `internal-submit` takes the number of a preflight build that ran at the same
+  `alpha-status`, `internal-preflight`, `internal-submit` and `production-submit` modes. While no release is pending
+  (`RELEASE_PENDING` in its Jenkinsfile is not `true`), only `alpha-status` runs: the other modes stop before any
+  checkout, signing key or Play access. `internal-submit` takes the number of a preflight build that ran at the same
   jenkins-pipelines commit (rerun the preflight if `main` moved in between), reads that build's AAB SHA-256 from its
   archive and asks for approval before any Play access. The status read uses Play's release
   lifecycle method, which Play limits far below the documented API quota: after about a dozen reads of the app
