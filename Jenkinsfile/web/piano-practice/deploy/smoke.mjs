@@ -151,7 +151,9 @@ async function assertFirstDemo(page) {
 }
 
 // Releases before guided-run-v1 end the F01 turn after its two presses. Later ones repeat the phrase
-// into an eight-bar run of 32.
+// into an eight-bar run of 32, under guided-run-v1 or, from release e2083d2d1e32bbab43c1 on, under
+// guided-run-v2, which adds rests only where a hand moves back between repetitions and leaves F01's
+// run as it was.
 const firstTurnPresses = [2, 32]
 
 async function playFirstLesson(page, allowLegacyKey = false) {
@@ -310,7 +312,7 @@ async function assertDailyBackup(page, url, saved) {
   const { result } = played
   assert(result?.passed && !result.interrupted && result.mode === 'guided', 'F01 learner turn did not pass.')
   // An eight-bar run is marked, so it is read against the run and not the two-press phrase.
-  assert([undefined, 'guided-run-v1'].includes(played.guidedRun), 'Unknown F01 run marker.')
+  assert([undefined, 'guided-run-v1', 'guided-run-v2'].includes(played.guidedRun), 'Unknown F01 run marker.')
   const presses = played.guidedRun ? 32 : 2
   assert.equal(result.targetCount, presses)
   assert.equal(result.matchedCount, presses)
