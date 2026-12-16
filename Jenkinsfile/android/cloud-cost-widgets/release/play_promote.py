@@ -1,4 +1,4 @@
-"""Promote the phone bundle on Internal testing to phone Production in one guarded edit.
+"""Promote the Wear OS bundle on Internal testing to Wear OS Production in one guarded edit.
 
 `check` opens an edit, proves Play's bundle catalog and track inventory, deletes the edit and writes the approval
 text. `submit` repeats the proof in a new edit, stages the Production release and commits it. Managed publishing is
@@ -22,41 +22,42 @@ from play_submission_preflight import (
 )
 
 
-PHONE_NOTES = [
+WEAR_NOTES = [
     {"language": "en-US", "text": (
-        "The screen for editing a budget is now titled Edit budget instead of Connect a budget."
+        "When you enter watch credentials for a budget, its AWS account ID and budget name stay fixed; only the "
+        "display name can change. Add another budget to follow a different one."
     )},
     {"language": "zh-TW", "text": (
-        "編輯預算的畫面標題從「連接預算」改為「編輯預算」。"
+        "為預算輸入手錶憑證時，AWS 帳號 ID 和預算名稱不能修改，只能改顯示名稱。要看另一筆預算，請另外新增。"
     )},
 ]
 PRODUCTION = "production"
 WEAR_PRODUCTION = "wear:production"
 SOURCE_SHA = "24b83df21762ab5af35479fb9524fb87d6ec31fe"
-# Phone 1.0.14 titles the edit screen Edit budget and replaces 1.0.13 (100014); Wear OS stays at 1.0.13 (200014) on
-# Production until its own 1.0.14 promotion.
-TRACKS = {PRODUCTION: 100015}
-VERSION_NAMES = {PRODUCTION: "1.0.14"}
-FORM_FACTOR_NAMES = {PRODUCTION: "Phone"}
-# Production users update from 1.0.13 and get the notes phone Internal testing has for 1.0.14.
-RELEASE_NOTES = {PRODUCTION: PHONE_NOTES}
-# Release #31 built, signed and verified the phone bundle from SOURCE_SHA and #32 (2026-12-16) committed it to
-# Internal testing. This is the digest #31 archived.
+# Wear OS 1.0.14 keeps a budget's AWS identity fixed when it is edited and replaces 1.0.13 (200014); the phone stays
+# at 1.0.14 (100015) on Production.
+TRACKS = {WEAR_PRODUCTION: 200015}
+VERSION_NAMES = {WEAR_PRODUCTION: "1.0.14"}
+FORM_FACTOR_NAMES = {WEAR_PRODUCTION: "Wear OS"}
+# Production users update from 1.0.13 and get the notes Wear OS Internal testing has for 1.0.14.
+RELEASE_NOTES = {WEAR_PRODUCTION: WEAR_NOTES}
+# Release #34 built, signed and verified the Wear OS bundle from SOURCE_SHA and #35 (2026-12-16) committed it to
+# Internal testing. This is the digest #34 archived.
 BUNDLE_SHA256 = {
-    100015: "3c3fb4ac7e0b1145d8940ea8d288d6ae2c6de49a86f3062f19880bad86abdce7",
+    200015: "bad988a886aa254caef73b0ec9291b00854a3cb3c225507418c19c1e63b4d151",
 }
-BUILT_BY = {PRODUCTION: (31, 32)}
-# Release #30 (2026-12-15) committed 100014 to phone Production. The promotion replaces it.
-PREDECESSORS = {PRODUCTION: 100014}
-# Every track that holds a release before the promotion. Release #27 (2026-12-08) committed 200014 to Wear OS
+BUILT_BY = {WEAR_PRODUCTION: (34, 35)}
+# Release #27 (2026-12-08) committed 200014 to Wear OS Production. The promotion replaces it.
+PREDECESSORS = {WEAR_PRODUCTION: 200014}
+# Every track that holds a release before the promotion. Release #33 (2026-12-16) committed 100015 to phone
 # Production, which stays unchanged. The Open testing tracks are inactive but still list 1.0.4, as the internal
 # publisher records.
 EXPECTED_ACTIVE = {
-    "alpha": 100009, "internal": 100015, "wear:internal": 200014, "beta": 100005, "wear:beta": 200005,
-    WEAR_PRODUCTION: 200014, **PREDECESSORS,
+    "alpha": 100009, "internal": 100015, "wear:internal": 200015, "beta": 100005, "wear:beta": 200005,
+    PRODUCTION: 100015, **PREDECESSORS,
 }
 # The archived lifecycle read must show the promoted bundle published on Internal testing.
-SOURCE_TRACKS = {PRODUCTION: "internal"}
+SOURCE_TRACKS = {WEAR_PRODUCTION: "wear:internal"}
 REPORTED_TRACKS = {
     f"{prefix}{name}" for prefix in ("", "wear:") for name in ("production", "beta", "alpha", "internal")
 }
@@ -82,7 +83,7 @@ def approval_text():
     ]
     return (
         f"Promote {PACKAGE_NAME}: " + "; ".join(parts) + f". Source {SOURCE_SHA}. Play's bundle catalog matched "
-        "the digest in this build. Wear OS Production and every testing track stay unchanged. Play sends the commit "
+        "the digest in this build. Phone Production and every testing track stay unchanged. Play sends the commit "
         "for review, unless it asks for the changes to be sent from Play Console."
     )
 
