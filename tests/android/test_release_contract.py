@@ -199,6 +199,32 @@ class AndroidReleaseContractTest(unittest.TestCase):
             condition = next(line for line in STEP[declaration:].splitlines() if "when {" in line)
             self.assertIn("params.PLAY_TRACK in config.tracks", condition)
 
+    def test_only_chinese_almanac_replaces_default_listing_graphics_and_the_approval_says_so(self):
+        replacing = [
+            job.parent.parent.name for job in ROOT.glob("Jenkinsfile/android/*/release/Jenkinsfile")
+            if "replaceDefaultListingGraphics: true" in job.read_text(encoding="utf-8")
+        ]
+        self.assertEqual(replacing, ["chinese-almanac"])
+        self.assertIn("replaceDefaultListingGraphics: cfg.replaceDefaultListingGraphics == true", STEP)
+        self.assertIn("error 'androidRelease: replaceDefaultListingGraphics requires saveDefaultListing'", STEP)
+        approval = STEP[STEP.index("input(id: 'ApproveDefaultListing'"):STEP.index("stage('Update Play listing')")]
+        self.assertIn("(config.replaceDefaultListingGraphics ? 'A feature graphic or phone screenshot set on Play ' +",
+                      approval)
+        self.assertIn("the icons must already match.", approval)
+        update = STEP[STEP.index("stage('Update Play listing')"):]
+        self.assertIn("replaceGraphics: params.PLAY_TRACK == 'default-listing' && config.replaceDefaultListingGraphics",
+                      update)
+        self.assertIn('"PLAY_LISTING_REPLACE_GRAPHICS=${replaceGraphics}"', UPLOAD)
+        self.assertIn("error 'playUpload: only a Default listing operation can replace graphics'", UPLOAD)
+
+    def test_chinese_almanac_release_replaces_only_differing_phone_screenshots(self):
+        almanac = (ROOT / "Jenkinsfile/android/chinese-almanac/release/Jenkinsfile").read_text(encoding="utf-8")
+        for setting in ("tracks: ['internal']", "releaseStatuses: ['draft', 'completed']",
+                        "verifyUploadCertificate: true", "publishListingsWithRelease: true",
+                        "verifyInternalUpdate: true"):
+            self.assertIn(setting, almanac)
+        self.assertNotIn("updateInternalDescriptions", almanac)
+
     def test_ijing_completed_listing_status_is_separate_from_bundle_release_status(self):
         jobs = ROOT / "Jenkinsfile/android"
         ijing = (jobs / "ijing-learning/release/Jenkinsfile").read_text(encoding="utf-8")
@@ -231,24 +257,34 @@ printf '%s\\n' "$1" "$2" "${@:4}"
 exit 7
 """)
         wrapper = (ROOT / "resources/play/play-draft-listing.sh").read_text(encoding="utf-8")
-        for operation in ("save", "submit"):
-            with self.subTest(operation=operation):
-                result = self.run_bash(wrapper, {
-                    "PLAY_SERVICE_JSON_B64": base64.b64encode(b"fixture-service").decode("ascii"),
-                    "PLAY_LISTING_OPERATION": f"{operation}-default",
-                    "PLAY_PACKAGE_NAME": "com.maksonlee.chinesealmanac",
-                    "PLAY_DRAFT_VERSION_CODE": "1",
-                    "PLAY_DRAFT_AAB_SHA256": "b" * 64,
-                    "PLAY_METADATA_ROOT": "app/src/main/play",
-                    "PLAY_LISTING_PLAN_SHA256": "a" * 64,
-                    "PLAY_LISTING_INTERNAL_STATUS": "completed",
-                })
+        settings = {
+            "PLAY_SERVICE_JSON_B64": base64.b64encode(b"fixture-service").decode("ascii"),
+            "PLAY_PACKAGE_NAME": "com.maksonlee.chinesealmanac",
+            "PLAY_DRAFT_VERSION_CODE": "1",
+            "PLAY_DRAFT_AAB_SHA256": "b" * 64,
+            "PLAY_METADATA_ROOT": "app/src/main/play",
+            "PLAY_LISTING_PLAN_SHA256": "a" * 64,
+            "PLAY_LISTING_INTERNAL_STATUS": "completed",
+        }
+        expected = [".ci/play/play_default_listing.py", "apply", "com.maksonlee.chinesealmanac", "1", "b" * 64,
+                    "app/src/main/play", "a" * 64, "completed"]
+        for operation, replace, extra in (
+            ("save", None, []), ("submit", "false", []), ("submit", "true", ["replace-graphics"]),
+        ):
+            with self.subTest(operation=operation, replace=replace):
+                run_settings = {**settings, "PLAY_LISTING_OPERATION": f"{operation}-default"}
+                if replace is not None:
+                    run_settings["PLAY_LISTING_REPLACE_GRAPHICS"] = replace
+                result = self.run_bash(wrapper, run_settings)
                 self.assertEqual(result.returncode, 7, result.stderr.decode())
-                self.assertEqual(result.stdout.decode().splitlines(), [
-                    ".ci/play/play_default_listing.py", "apply", "com.maksonlee.chinesealmanac", "1", "b" * 64,
-                    "app/src/main/play", "a" * 64, "completed", operation,
-                ])
+                self.assertEqual(result.stdout.decode().splitlines(), expected + [operation] + extra)
                 self.assertFalse(list(self.workspace.glob("play-service.*")))
+        rejected = self.run_bash(wrapper, {**settings, "PLAY_LISTING_OPERATION": "submit-default",
+                                           "PLAY_LISTING_REPLACE_GRAPHICS": "yes"})
+        self.assertEqual(rejected.returncode, 2)
+        self.assertEqual(rejected.stdout, b"")
+        self.assertIn("PLAY_LISTING_REPLACE_GRAPHICS must be true or false", rejected.stderr.decode())
+        self.assertFalse(list(self.workspace.glob("play-service.*")))
 
     def test_release_notes_need_track_or_default_file_for_every_locale(self):
         notes = self.workspace / "notes"

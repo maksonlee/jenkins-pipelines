@@ -12,7 +12,9 @@
 //   verifyInternalDraft   check initial app state in the upload edit and read back the Internal draft
 //   verifyInternalUpdate, previousInternalVersionCode, previousInternalAabSha256   guarded existing Internal release update
 //   updateInternalDescriptions, previousInternalListingSha256   allow approved description changes during a guarded update
-//   listingDraft, planSha256, metadataRoot, packageName   listing operation for the specified existing Internal release
+//   listingDraft, planSha256, metadataRoot, packageName   listing operation for the specified existing Internal release;
+//                      listingDraft.replaceGraphics lets a Default listing operation replace a differing feature
+//                      graphic or phone screenshot set
 // planStoreListing and storeListing replace a published app's listing text, phone screenshots and contact details
 // in one edit of their own, outside any release (play_store_listing.py; used by android/veil-android/release).
 // Every value is passed explicitly: a job's first build has no parameter environment variables.
@@ -23,6 +25,10 @@ def call(Map cfg) {
             !(cfg.listingDraft.operation in ['validate', 'submit', 'save-default', 'submit-default'])) {
             error 'playUpload: listing requires a package, metadata directory, approved plan checksum and explicit operation'
         }
+        def replaceGraphics = cfg.listingDraft.replaceGraphics == true
+        if (replaceGraphics && !(cfg.listingDraft.operation in ['save-default', 'submit-default'])) {
+            error 'playUpload: only a Default listing operation can replace graphics'
+        }
         withEnv([
             "PLAY_PACKAGE_NAME=${cfg.packageName}",
             "PLAY_DRAFT_VERSION_CODE=${cfg.listingDraft.versionCode}",
@@ -30,7 +36,8 @@ def call(Map cfg) {
             "PLAY_LISTING_INTERNAL_STATUS=${cfg.listingDraft.status}",
             "PLAY_LISTING_OPERATION=${cfg.listingDraft.operation}",
             "PLAY_METADATA_ROOT=${cfg.metadataRoot}",
-            "PLAY_LISTING_PLAN_SHA256=${cfg.planSha256}"
+            "PLAY_LISTING_PLAN_SHA256=${cfg.planSha256}",
+            "PLAY_LISTING_REPLACE_GRAPHICS=${replaceGraphics}"
         ]) {
             withPlayService {
                 sh libraryResource('play/play-draft-listing.sh')

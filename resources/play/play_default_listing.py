@@ -1,4 +1,9 @@
-"""Apply an approved Default store listing with an explicit review operation."""
+"""Apply an approved Default store listing with an explicit review operation.
+
+Images missing from Play are added in the approved order. An existing image set must match the start of the approved
+set, or the operation stops before writing. With `replace-graphics`, a feature graphic or phone screenshot set that
+differs is replaced as a whole; the icon must still match.
+"""
 
 import json
 import pathlib
@@ -15,6 +20,8 @@ from play_upload import listing_text
 LOCALES = ('en-US', 'zh-TW', 'zh-CN')
 TEXT_FILES = ('title.txt', 'short-description.txt', 'full-description.txt')
 IMAGE_TYPES = {'icon': 'icon', 'feature-graphic': 'featureGraphic', 'phone-screenshots': 'phoneScreenshots'}
+REPLACEABLE_IMAGE_TYPES = ('featureGraphic', 'phoneScreenshots')
+REPLACE_GRAPHICS = 'replace-graphics'
 SAVE_QUERY = '?changesNotSentForReview=true&changesInReviewBehavior=ERROR_IF_IN_REVIEW'
 SUBMIT_QUERY = '?changesInReviewBehavior=ERROR_IF_IN_REVIEW'
 OPERATIONS = {
@@ -111,17 +118,29 @@ def image_state(token: str, edit_url: str, listings: dict) -> dict:
     return images
 
 
-def missing_images(approved: dict, existing: dict) -> dict:
+def missing_images(approved: dict, existing: dict, replace_graphics: bool = False) -> tuple[dict, list]:
+    """Return the approved images still to upload, and the (locale, type) sets to delete before uploading them."""
     remaining = {}
+    replaced = []
     for locale, image_types in approved.items():
         remaining[locale] = {}
         for image_type, assets in image_types.items():
             current_hashes = existing[locale][image_type]
             approved_prefix = [asset['sha256'] for asset in assets[:len(current_hashes)]]
-            if current_hashes != approved_prefix:
+            if current_hashes == approved_prefix:
+                remaining[locale][image_type] = assets[len(current_hashes):]
+            elif replace_graphics and image_type in REPLACEABLE_IMAGE_TYPES:
+                replaced.append((locale, image_type))
+                remaining[locale][image_type] = assets
+            else:
                 raise SystemExit(f'Existing Play {image_type} for {locale} differs in content or order; preserving it')
-            remaining[locale][image_type] = assets[len(current_hashes):]
-    return remaining
+    return remaining, replaced
+
+
+def delete_image_sets(token: str, edit_url: str, replaced: list, current: dict) -> None:
+    for locale, image_type in replaced:
+        play_api.request_json('DELETE', edit_url + f'/listings/{locale}/{image_type}', token=token)
+        print(f'Replacing Play {image_type} for {locale}: {len(current[locale][image_type])} existing image(s).')
 
 
 def update_text(token: str, edit_url: str, before: dict, approved: dict) -> dict:
@@ -197,7 +216,7 @@ def commit_edit(token: str, edit_url: str, query: str, action: str) -> None:
 
 
 def run(service_path: str, package: str, version: str, sha256: str, root: pathlib.Path,
-        approved_digest: str, status: str, operation: str = 'save') -> None:
+        approved_digest: str, status: str, operation: str = 'save', replace_graphics: bool = False) -> None:
     if (not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+', package)
             or not re.fullmatch(r'[1-9][0-9]*', version)
             or not re.fullmatch(r'[a-f0-9]{64}', sha256)
@@ -224,19 +243,20 @@ def run(service_path: str, package: str, version: str, sha256: str, root: pathli
         print(f'Play Default listing language: {before["details"]["defaultLanguage"]}.')
         baseline = verify_release(token, edit_url, version, sha256, status, False)
         before_images = image_state(token, edit_url, before['listings'])
-        missing_images(approved['images'], before_images)
+        missing_images(approved['images'], before_images, replace_graphics)
         expected = {**before, 'listings': update_text(token, edit_url, before['listings'], approved['listings'])}
         current_images = image_state(token, edit_url, expected['listings']) if expected != before else before_images
         if any(current_images[locale] != before_images[locale] for locale in LOCALES
                if locale in before['listings']):
             raise SystemExit('Play image data changed while updating listing text')
-        missing = missing_images(approved['images'], current_images)
+        missing, replaced = missing_images(approved['images'], current_images, replace_graphics)
+        delete_image_sets(token, edit_url, replaced, current_images)
         uploaded = upload_images(token, play_api.upload_url(package) + edit_path, root, missing)
         verify_listing(token, edit_url, expected, approved_images, 'edit')
         if verify_release(token, edit_url, version, sha256, status, False) != baseline:
             raise SystemExit('Play tracks, release notes or artifacts changed within the listing edit')
         print(f'Play Default listing verified edit: {len(LOCALES)} locales, {uploaded} images uploaded, '
-              f'Internal {status} versionCode {version}.')
+              f'{len(replaced)} image sets replaced, Internal {status} versionCode {version}.')
         if expected == before and not uploaded:
             if operation == 'submit':
                 print('Play Default listing review submission skipped: no approved listing changes.')
@@ -266,13 +286,15 @@ def main(argv: list[str]) -> None:
     if len(argv) == 2 and argv[0] == 'plan':
         sys.stdout.buffer.write(plan_bytes(pathlib.Path(argv[1])))
         return
-    if len(argv) not in {8, 9} or argv[0] != 'apply':
+    if (len(argv) not in {8, 9, 10} or argv[0] != 'apply'
+            or (len(argv) == 10 and argv[9] != REPLACE_GRAPHICS)):
         raise SystemExit('Use plan METADATA_ROOT or apply SERVICE_JSON PACKAGE VERSION SHA256 '
-                         'METADATA_ROOT PLAN_SHA256 STATUS [save|submit]')
-    _, service_path, package, version, sha256, metadata_root, approved_digest, status, *operations = argv
-    operation = operations[0] if operations else 'save'
+                         f'METADATA_ROOT PLAN_SHA256 STATUS [save|submit [{REPLACE_GRAPHICS}]]')
+    _, service_path, package, version, sha256, metadata_root, approved_digest, status, *options = argv
+    operation = options[0] if options else 'save'
     try:
-        run(service_path, package, version, sha256, pathlib.Path(metadata_root), approved_digest, status, operation)
+        run(service_path, package, version, sha256, pathlib.Path(metadata_root), approved_digest, status, operation,
+            replace_graphics=len(options) == 2)
     except SystemExit as error:
         if str(error).startswith('Google Play API '):
             raise SystemExit(f'Play Default listing operation stopped: {safe_api_error(error)}') from None

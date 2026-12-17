@@ -237,7 +237,7 @@ verified Internal draft mode.
 | `android/ijing-learning/{ci,release}` | `main`; unit tests, debug lint and both debug APKs; signed AAB with upload certificate verification; Internal completed with the store listing from the same commit; separate Default store listing operation |
 | `android/taiwandrive/{ci,release}` | engine and pack JVM tests; CI also runs the pipeline, server and script Python suites; alpha/internal; no bundled offline pack; signer checked against Vault |
 | `android/taiwan-weather/{ci,release}` | Standard debug outputs with in-process Kotlin. Release adds release lint, verifies the signer, rejects demo resources, and updates a verified existing Internal release to completed with approved descriptions, phone screenshots and release notes. |
-| `android/chinese-almanac/{ci,release}` | Standard debug reports and APKs with in-process Kotlin. Release adds release lint, checks the signer against Vault, and defaults to Internal draft with completed available. Its Default store listing has a separate metadata operation. |
+| `android/chinese-almanac/{ci,release}` | Standard debug reports and APKs with in-process Kotlin. Release adds release lint, checks the signer against Vault, and defaults to Internal draft; publication is a verified Internal update as completed that replaces the phone screenshot sets that differ. Its Default store listing has a separate metadata operation that can also replace a differing feature graphic. |
 | `android/gst-stream-wall/ci` | own Jenkinsfile: unit tests, debug lint and the shell debug APK in the gst image; one Gradle worker |
 | `android/termstay/ci` | own Jenkinsfile and image (Ubuntu 26.04 with the packages its DEVELOPMENT.md lists): the repository's setup script and `tool/build-android.ps1 -Abi x86_64`, with its own toolchains cached on the agent |
 | `android/veil-android/ci` | own Jenkinsfile and image (Android image plus Rust 1.98.0 with four Android targets and Clippy): the native crate's `cargo test` and `cargo clippy` with warnings denied, as the repository documents them, then the documented full gate with one worker, strict dependency verification and in-process Kotlin; a build that passed archives `ci-passed.txt`, the commit it built, which only `android/veil-android/release` may copy |
@@ -306,6 +306,11 @@ and archives a plan for the `en-US`, `zh-TW`, and `zh-CN` variants under `app/sr
 With `PUBLISH_TO_PLAY=true`, approve the package, source revision, and listing plan SHA-256, and
 provide the version code and AAB SHA-256 of the verified existing Internal release.
 
+The job sets `replaceDefaultListingGraphics: true`. Where Play already has a feature graphic or phone
+screenshot set that differs from the approved files, the operation deletes that set in the edit and
+uploads the approved one. The icon is never replaced: a differing icon stops the operation before
+any write. Without this setting, as for I Ching for Beginners, any differing image set stops it.
+
 The operation looks up the app's actual default locale and checks the approved release against
 Play. It builds and signs no app artifacts. It validates the listing-only edit before applying
 the approved operation. The default, `save`, requests to keep changes out of review. Choose
@@ -313,3 +318,9 @@ the approved operation. The default, `save`, requests to keep changes out of rev
 can be sent for review together. Either operation stops if Play reports an existing review or
 rejects the chosen operation. A fresh edit checks the listing and the existing release after
 an accepted commit. The listing readback does not indicate Google's review decision.
+
+Its bundle releases use `verifyInternalUpdate: true` with `publishListingsWithRelease: true`. The
+approval asks for the version code and AAB SHA-256 of the preceding Internal release. The upload
+edit requires Play's listing text, icons and feature graphics to match the release commit, and
+replaces each phone screenshot set that differs. Change the listing text or the other graphics with
+the Default store listing operation first.

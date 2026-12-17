@@ -89,6 +89,10 @@ class Play:
                 raise SystemExit(f'Google Play API GET {url} failed: HTTP 403\nprivate-response')
             return copy.deepcopy(self.edit.get(resource, {}))
         assert resource.startswith('/listings/'), (method, resource)
+        if method == 'DELETE':
+            assert resource.rsplit('/', 1)[1] in listing.IMAGE_TYPES.values(), resource
+            deleted = self.edit.pop(resource, {'images': []})['images']
+            return {'deleted': deleted}
         if method in {'PUT', 'PATCH'}:
             assert set(data) <= {'language', 'title', 'shortDescription', 'fullDescription'}
             current = self.edit['/listings']['listings']
@@ -144,17 +148,24 @@ class DefaultListingTest(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def run_listing(self, *, cli=False, operation=None):
+    def run_listing(self, *, cli=False, operation=None, options=()):
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
             if cli:
                 mode = [operation] if operation is not None else []
                 listing.main(['apply', 'ignored', PACKAGE, '1', BUNDLE, str(self.root),
-                              self.plan_digest, 'completed', *mode])
+                              self.plan_digest, 'completed', *mode, *options])
             else:
                 listing.run('ignored', PACKAGE, '1', BUNDLE, self.root, self.plan_digest, 'completed',
-                            operation=operation or 'save')
+                            operation=operation or 'save', replace_graphics=listing.REPLACE_GRAPHICS in options)
         return output.getvalue()
+
+    def committed_hashes(self, locale, image_type):
+        return [listing.play_api.sha256_hex(row['sha256'])
+                for row in self.play.committed.get(f'/listings/{locale}/{image_type}', {}).get('images', [])]
+
+    def approved_hashes(self, locale, image_type):
+        return [asset['sha256'] for asset in self.approved['images'][locale][image_type]]
 
     def test_plan_requires_all_locales_and_all_asset_groups(self):
         self.assertEqual(list(self.approved['listings']), list(listing.LOCALES))
@@ -276,6 +287,58 @@ class DefaultListingTest(unittest.TestCase):
         self.assertEqual(self.play.committed[path]['images'], [{'sha256': second}])
         self.assertFalse(any('/listings/' in path and method != 'GET' for method, path, _, _ in self.play.calls))
         self.assertEqual(self.play.commits(), [])
+
+    def test_replace_graphics_replaces_differing_sets_and_keeps_matching_ones(self):
+        self.run_listing()
+        self.play.committed['/listings/zh-TW/phoneScreenshots']['images'] = [{'sha256': 'cc' * 32}] * 2
+        self.play.committed['/listings/en-US/featureGraphic']['images'] = [{'sha256': 'ce' * 32}]
+        original = copy.deepcopy(self.play.committed)
+        self.play.calls.clear()
+        output = self.run_listing(cli=True, operation='submit', options=[listing.REPLACE_GRAPHICS])
+        deletes = [path for method, path, _, _ in self.play.calls
+                   if method == 'DELETE' and '/listings/' in path]
+        self.assertCountEqual(deletes, ['/edits/test-edit/listings/en-US/featureGraphic',
+                                        '/edits/test-edit/listings/zh-TW/phoneScreenshots'])
+        self.assertEqual(sum('?uploadType=media' in path for _, path, _, _ in self.play.calls), 3)
+        self.assertIn('2 image sets replaced', output)
+        self.assertIn('Play Default listing review submission accepted.', output)
+        self.assertRegex(output, r'Play Default listing readback verified: ')
+        for locale in listing.LOCALES:
+            for image_type in listing.IMAGE_TYPES.values():
+                self.assertEqual(self.committed_hashes(locale, image_type), self.approved_hashes(locale, image_type))
+        for path in ('/details', '/tracks', '/tracks/internal', '/bundles', '/apks', '/listings',
+                     '/listings/fr-FR/phoneScreenshots', '/listings/en-US/wearScreenshots'):
+            self.assertEqual(self.play.committed[path], original[path])
+        self.assertEqual(self.play.commits(), [('POST', '/edits/test-edit:commit' + listing.SUBMIT_QUERY)])
+        self.assertIsNone(self.play.edit)
+
+    def test_replace_graphics_still_preserves_a_differing_icon(self):
+        self.run_listing()
+        self.play.committed['/listings/zh-CN/icon']['images'] = [{'sha256': 'cd' * 32}]
+        self.play.committed['/listings/zh-TW/phoneScreenshots']['images'] = [{'sha256': 'cc' * 32}]
+        original = copy.deepcopy(self.play.committed)
+        self.play.calls.clear()
+        with self.assertRaisesRegex(SystemExit, 'Existing Play icon for zh-CN differs'):
+            self.run_listing(options=[listing.REPLACE_GRAPHICS])
+        self.assertFalse(any('/listings/' in path and method != 'GET' for method, path, _, _ in self.play.calls))
+        self.assertEqual(self.play.commits(), [])
+        self.assertEqual(self.play.committed, original)
+        self.assertIsNone(self.play.edit)
+
+    def test_replace_graphics_with_matching_images_is_a_noop(self):
+        self.run_listing()
+        self.play.calls.clear()
+        output = self.run_listing(cli=True, operation='submit', options=[listing.REPLACE_GRAPHICS])
+        self.assertIn('review submission skipped: no approved listing changes', output)
+        self.assertFalse(any(method != 'GET' and '/listings/' in path for method, path, _, _ in self.play.calls))
+        self.assertEqual(self.play.commits(), [])
+
+    def test_unknown_cli_option_fails_before_the_api(self):
+        for options in (['replace-icons'], [listing.REPLACE_GRAPHICS, 'extra']):
+            with self.subTest(options=options):
+                with self.assertRaisesRegex(SystemExit, 'Use plan METADATA_ROOT or apply'):
+                    self.run_listing(cli=True, operation='submit', options=options)
+        self.assertEqual(self.play.calls, [])
 
     def test_unapproved_default_or_bundle_stops_before_writes(self):
         with self.subTest('default language'):

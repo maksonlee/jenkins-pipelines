@@ -323,6 +323,8 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                                 message: "Approve the Default store listing for ${config.packageName} in en-US, zh-TW and zh-CN " +
                                     "from ${env.RELEASE_COMMIT}, listing plan SHA-256 ${env.PLAY_LISTING_PLAN_SHA256}. " +
                                     "${statusPrompt} " +
+                                    (config.replaceDefaultListingGraphics ? 'A feature graphic or phone screenshot set on Play ' +
+                                        'that differs from this commit is replaced; the icons must already match. ' : '') +
                                     'Select save to keep changes out of review. Select submit to send these listing changes ' +
                                     "and any queued Play Console changes for this app for review.",
                                 parameters: listingParameters)
@@ -361,7 +363,8 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                             packageName: config.packageName,
                             metadataRoot: "${config.module}/src/main/play",
                             listingDraft: [versionCode: env.PLAY_LISTING_VERSION_CODE, sha256: env.PLAY_LISTING_AAB_SHA256,
-                                status: env.PLAY_LISTING_INTERNAL_STATUS, operation: env.PLAY_LISTING_OPERATION],
+                                status: env.PLAY_LISTING_INTERNAL_STATUS, operation: env.PLAY_LISTING_OPERATION,
+                                replaceGraphics: params.PLAY_TRACK == 'default-listing' && config.replaceDefaultListingGraphics],
                             planSha256: env.PLAY_LISTING_PLAN_SHA256
                         )
                     }
@@ -427,6 +430,8 @@ def androidReleaseConfig(Map cfg) {
         updateDraftListing       : cfg.updateDraftListing == true,
         saveDefaultListing       : cfg.saveDefaultListing == true,
         defaultListingStatuses   : (cfg.defaultListingStatuses ?: []) as List,
+        // The Default listing operation replaces a differing feature graphic or phone screenshot set instead of stopping.
+        replaceDefaultListingGraphics: cfg.replaceDefaultListingGraphics == true,
         dataSafetyPath           : (cfg.dataSafetyPath ?: '') as String,
         privacyPolicyUrl         : (cfg.privacyPolicyUrl ?: '') as String,
         forbiddenPaths           : (cfg.forbiddenPaths ?: []) as List,
@@ -471,6 +476,9 @@ def androidReleaseConfig(Map cfg) {
     }
     if (config.defaultListingStatuses && !config.saveDefaultListing) {
         error 'androidRelease: defaultListingStatuses requires saveDefaultListing'
+    }
+    if (config.replaceDefaultListingGraphics && !config.saveDefaultListing) {
+        error 'androidRelease: replaceDefaultListingGraphics requires saveDefaultListing'
     }
     (config.releaseStatuses + config.defaultListingStatuses).each { status ->
         if (!(status in ['completed', 'draft'])) {

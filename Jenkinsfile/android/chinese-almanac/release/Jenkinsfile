@@ -8,5 +8,8 @@ androidRelease(
     tracks: ['internal'],
     releaseStatuses: ['draft', 'completed'],
     saveDefaultListing: true,
-    verifyUploadCertificate: true
+    replaceDefaultListingGraphics: true,
+    verifyUploadCertificate: true,
+    publishListingsWithRelease: true,
+    verifyInternalUpdate: true
 )
