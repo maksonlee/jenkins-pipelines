@@ -83,6 +83,12 @@ class JobDefinitionTest(unittest.TestCase):
         self.assertIn("publishListingsWithRelease: true", release)
         self.assertNotIn("verifyInternalUpdate", release)
 
+    def test_bluetoothfinder_releases_to_internal_by_default_or_to_alpha(self):
+        release = (ROOT / "Jenkinsfile/android/bluetoothfinder/release/Jenkinsfile").read_text(encoding="utf-8")
+        self.assertIn("branch: '2.x'", release)
+        self.assertIn("tracks: ['internal', 'alpha']", release)
+        self.assertIn("publishListingsWithRelease: true", release)
+
     def test_a_jenkinsfile_that_uses_the_library_loads_it(self):
         # groovyc cannot see this: an unloaded step only fails in Jenkins, as "No such property".
         steps = {path.stem for path in (ROOT / "vars").glob("*.groovy")}

@@ -231,7 +231,7 @@ verified Internal draft mode.
 | Job | Settings |
 | --- | --- |
 | `android/beepbeep/{ci,release}` | branch `master`; listing with release |
-| `android/bluetoothfinder/{ci,release}` | branch `2.x`; same as beepbeep |
+| `android/bluetoothfinder/{ci,release}` | branch `2.x`; internal (default) or alpha; otherwise same as beepbeep |
 | `android/float-level/{ci,release}` | package `com.maksonlee.floatinglevel`; same as beepbeep |
 | `android/headshot-maker-android/{ci,release}` | package `com.maksonlee.headshotmaker`; same as beepbeep |
 | `android/ijing-learning/{ci,release}` | `main`; unit tests, debug lint and both debug APKs; signed AAB with upload certificate verification; Internal completed with the store listing from the same commit; separate Default store listing operation |
