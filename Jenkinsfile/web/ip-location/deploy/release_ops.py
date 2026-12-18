@@ -53,7 +53,7 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 BUILD = re.compile(r"[1-9][0-9]{0,8}")
 HASH = re.compile(r"[0-9a-f]{64}")
 VERSION = re.compile(r"[0-9][0-9A-Za-z.+-]{0,39}")
-ASSET = re.compile(r"web/assets/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8,}\.(?:css|js|png|svg)")
+ASSET = re.compile(r"web/assets/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8,}\.(?:css|js|png|svg|woff2)")
 SLOT = re.compile(r"[0-9a-f]{40}(?:-[1-9][0-9]{0,8})?")
 REQUIRED = {"ip-location", "release.json", "web/index.html"}
 

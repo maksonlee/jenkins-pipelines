@@ -26,9 +26,11 @@ class DeploymentTest(unittest.TestCase):
         self.profile = (PROJECT / "templates/commission.toml").read_bytes()
         self.identity = SimpleNamespace(build="23", commit="d" * 40, version="0.1.0", sha256=None)
 
-    def bundle(self, kind="jenkins-release", version="0.1.0", unsafe=False):
+    def bundle(self, kind="jenkins-release", version="0.1.0", unsafe=False, asset=None):
         bundle = self.root / "bundle.tar.gz"
         files = {"ip-location": b"binary", "web/index.html": b"index", "web/assets/script-12345678.js": b"javascript"}
+        if asset:
+            files[asset] = b"asset"
         meta = {"schema_version": 1, "kind": kind, "target": "aarch64-unknown-linux-musl", "commit": self.identity.commit,
                 "jenkins_build": self.identity.build, "binary_version": f"ip-location {version}",
                 "source_sha256": "a" * 64, "lockfiles": {"Cargo.lock": "b" * 64, "web/pnpm-lock.yaml": "c" * 64},
@@ -57,6 +59,17 @@ class DeploymentTest(unittest.TestCase):
             with self.subTest(options=options), self.assertRaisesRegex(ValueError, error):
                 ops.verify_bundle(self.identity, self.bundle(**options), self.root / ("reject-" + next(iter(options))))
         self.assertFalse((self.root / "ip-location").exists())
+
+    def test_bundle_accepts_hashed_web_fonts_only(self):
+        # The UI bundles its own WOFF2 fonts, which the app's static allowlist serves.
+        font = "web/assets/JournalSans-Regular-ChVT1VIm.woff2"
+        result = ops.verify_bundle(self.identity, self.bundle(asset=font), self.root / "font")
+        self.assertEqual(result["version"], "0.1.0")
+        self.assertTrue((self.root / "font" / font).is_file())
+        rejected = ("web/assets/font-12345678.woff", "web/assets/font.woff2", "web/assets/notes-12345678.txt")
+        for index, asset in enumerate(rejected):
+            with self.subTest(asset=asset), self.assertRaisesRegex(ValueError, "Unexpected archive path"):
+                ops.verify_bundle(self.identity, self.bundle(asset=asset), self.root / f"reject-asset-{index}")
 
     def test_commissioning_does_not_open_the_planned_public_upstream(self):
         commissioned, maxmind = ops.config_for_mode(self.profile, False)
