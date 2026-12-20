@@ -1,0 +1,67 @@
+// Daily look at the TaiwanDrive data updates from outside the update server, which has no channel to send an alert
+// (taiwandrive docs/data-update-operations.md, Failure detection). It runs deploy/publisher_health.py check-remote from
+// taiwandrive main on the agent: the public signed index as phones read it (its age, its source checks, and the
+// current pack's manifest and archive) and a copy of the server's own health record, read over SSH with the agent's
+// key. Nothing on the server is changed and no secret is read. Any problem fails the build, so a stalled or failing
+// data update shows as this red job beside android/taiwandrive/ci. The server's check runs daily at 10:50 Taipei
+// time; this job runs in the hour after it.
+pipeline {
+    agent { label 'ssh-agent-with-docker' }
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        skipDefaultCheckout()
+        timeout(time: 10, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '60'))
+    }
+
+    triggers {
+        cron('H 11 * * *')
+    }
+
+    environment {
+        STATUS_HOST = 'administrator@osm.maksonlee.com'
+        INDEX_URL = 'https://taiwandrive.maksonlee.com/updates/channels/stable-v1/index.json'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                deleteDir()
+                dir('taiwandrive') {
+                    checkout(scm: scmGit(
+                        branches: [[name: 'refs/heads/main']],
+                        extensions: [cloneOption(depth: 1, noTags: true, shallow: true)],
+                        userRemoteConfigs: [[credentialsId: 'vault-github-ssh',
+                                             url: 'git@github.com:maksonlee/taiwandrive.git']]
+                    ), poll: false, changelog: false)
+                }
+            }
+        }
+
+        stage('Check the data updates') {
+            steps {
+                sh '''#!/bin/bash
+set -euo pipefail
+echo "taiwandrive main: $(git -C taiwandrive rev-parse HEAD)"
+# Without a copy, check-remote reports SERVER_RECORD_UNREADABLE beside whatever the public index shows.
+rm -f status.json status.json.part
+if ssh -o BatchMode=yes -o ConnectTimeout=20 "$STATUS_HOST" cat /var/lib/taiwandrive/health/status.json \\
+    > status.json.part; then
+  mv status.json.part status.json
+else
+  echo "Could not copy the server's health record from $STATUS_HOST"
+fi
+python3 -I taiwandrive/deploy/publisher_health.py check-remote --index-url "$INDEX_URL" --status-file status.json
+'''
+            }
+        }
+    }
+
+    post {
+        cleanup {
+            cleanWs(deleteDirs: true, notFailBuild: true)
+        }
+    }
+}

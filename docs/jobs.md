@@ -101,6 +101,13 @@ Jobs that do not follow the layout yet:
   tests, and `stage-only` and `activate-production` run the CI's gate (`Jenkinsfile/web/veil-backend/ci/gate.sh`:
   the build, Clippy and the tests) on the commit before they stage it or ask for approval, so a commit whose CI
   failed, is still running or never ran cannot be staged or switched to; the approval message says the gate passed.
+- `android/taiwandrive/publisher-health`: runs daily at about 11:00 Taipei time, in the hour after the update
+  server's own health check, because that server can send no alert. It runs the repository's
+  `deploy/publisher_health.py check-remote` from a shallow clone of `main` on the agent. That reads the public signed
+  index as phones do (its age, its source checks, and the current pack's manifest and archive) and a copy of the
+  server's health record, `cat` over SSH with the agent's key. It reads no secret and changes nothing; any problem
+  fails the build. The thresholds live in that script, beside the server's own check; see the repository's
+  `docs/data-update-operations.md` (Failure detection).
 - `flutter/taiwan-bus-app/backend-deploy`: runs the repository's own `deploy/home-osm/deploy.sh` from a clean
   checkout of a commit on `main`, with the agent's SSH key. `verify-only` checks the proxy's edge contract (the
   repository's `deploy/home-proxy/read-active-config.sh` and `verify-active-config.sh`: nginx since 2026-11-28), runs
