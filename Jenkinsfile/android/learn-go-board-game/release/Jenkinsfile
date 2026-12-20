@@ -2,7 +2,8 @@
 
 // Google Play release for maksonlee/learn-go-board-game (com.maksonlee.learngoboardgame): closed testing
 // (alpha) or production.
-// The job uploads the bundle and the release notes only. The store listing under docs/play is not published here.
+// The same edit also publishes the store listing in app/src/main/play/listings (title, descriptions and the image sets
+// present, per language); the repository's docs/play package checks that folder against its own copy.
 androidRelease(
     repo: 'learn-go-board-game',
     packageName: 'com.maksonlee.learngoboardgame',
@@ -15,6 +16,7 @@ androidRelease(
     // release. No staged rollout is offered here: upload it as draft and roll it out in the Play Console.
     tracks: ['alpha', 'production'],
     releaseStatuses: ['completed', 'draft'],
+    publishListingsWithRelease: true,
     approvalNote: 'Check the Play Console first: an upload replaces a release that is still in review, ' +
         'and this job cannot detect or refuse that.'
 )

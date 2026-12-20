@@ -89,6 +89,11 @@ class JobDefinitionTest(unittest.TestCase):
         self.assertIn("tracks: ['internal', 'alpha']", release)
         self.assertIn("publishListingsWithRelease: true", release)
 
+    def test_learn_go_publishes_its_store_listing_with_alpha_or_production(self):
+        release = (ROOT / "Jenkinsfile/android/learn-go-board-game/release/Jenkinsfile").read_text(encoding="utf-8")
+        self.assertIn("tracks: ['alpha', 'production']", release)
+        self.assertIn("publishListingsWithRelease: true", release)
+
     def test_a_jenkinsfile_that_uses_the_library_loads_it(self):
         # groovyc cannot see this: an unloaded step only fails in Jenkins, as "No such property".
         steps = {path.stem for path in (ROOT / "vars").glob("*.groovy")}
