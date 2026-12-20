@@ -233,7 +233,7 @@ verified Internal draft mode.
 | `android/beepbeep/{ci,release}` | branch `master`; listing with release |
 | `android/bluetoothfinder/{ci,release}` | branch `2.x`; internal (default) or alpha; otherwise same as beepbeep |
 | `android/float-level/{ci,release}` | package `com.maksonlee.floatinglevel`; internal (default) or alpha; otherwise same as beepbeep |
-| `android/headshot-maker-android/{ci,release}` | package `com.maksonlee.headshotmaker`; same as beepbeep |
+| `android/headshot-maker-android/{ci,release}` | package `com.maksonlee.headshotmaker`; internal (default) or alpha; otherwise same as beepbeep |
 | `android/ijing-learning/{ci,release}` | `main`; unit tests, debug lint and both debug APKs; signed AAB with upload certificate verification; Internal completed with the store listing from the same commit; separate Default store listing operation |
 | `android/taiwandrive/{ci,release}` | engine and pack JVM tests; CI also runs the pipeline, server and script Python suites; alpha/internal; no bundled offline pack; signer checked against Vault |
 | `android/taiwan-weather/{ci,release}` | Standard debug outputs with in-process Kotlin. Release adds release lint, verifies the signer, rejects demo resources, and updates a verified existing Internal release to completed with approved descriptions, phone screenshots and release notes. |
