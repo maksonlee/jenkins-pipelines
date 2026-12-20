@@ -4,6 +4,8 @@
 androidRelease(
     repo: 'float-level',
     packageName: 'com.maksonlee.floatinglevel',
+    // internal stays the default. alpha is Closed testing - Alpha, added on 2026-12-20 for the 1.0.8 redesign.
+    tracks: ['internal', 'alpha'],
     // Each release has also uploaded the store listing from the same commit; keep that behavior explicit.
     publishListingsWithRelease: true
 )

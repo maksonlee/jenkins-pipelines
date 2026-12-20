@@ -89,6 +89,12 @@ class JobDefinitionTest(unittest.TestCase):
         self.assertIn("tracks: ['internal', 'alpha']", release)
         self.assertIn("publishListingsWithRelease: true", release)
 
+    def test_float_level_releases_to_internal_by_default_or_to_alpha(self):
+        release = (ROOT / "Jenkinsfile/android/float-level/release/Jenkinsfile").read_text(encoding="utf-8")
+        self.assertIn("packageName: 'com.maksonlee.floatinglevel'", release)
+        self.assertIn("tracks: ['internal', 'alpha']", release)
+        self.assertIn("publishListingsWithRelease: true", release)
+
     def test_learn_go_publishes_its_store_listing_with_alpha_or_production(self):
         release = (ROOT / "Jenkinsfile/android/learn-go-board-game/release/Jenkinsfile").read_text(encoding="utf-8")
         self.assertIn("tracks: ['alpha', 'production']", release)
