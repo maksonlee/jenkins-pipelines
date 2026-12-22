@@ -89,6 +89,17 @@ class JobDefinitionTest(unittest.TestCase):
         self.assertIn("tracks: ['internal', 'alpha']", release)
         self.assertIn("publishListingsWithRelease: true", release)
 
+    def test_taiwan_weather_releases_to_internal_by_default_or_to_alpha(self):
+        release = (ROOT / "Jenkinsfile/android/taiwan-weather/release/Jenkinsfile").read_text(encoding="utf-8")
+        self.assertIn("packageName: 'com.maksonlee.taiwanweather'", release)
+        self.assertIn("tracks: ['internal', 'alpha']", release)
+        self.assertIn("releaseStatuses: ['draft', 'completed']", release)
+        self.assertIn("verifyUploadCertificate: true", release)
+        self.assertIn("publishListingsWithRelease: true", release)
+        self.assertIn("forbiddenAabEntry: '^base/assets/v1/'", release)
+        self.assertNotIn("verifyInternalUpdate", release)
+        self.assertNotIn("updateInternalDescriptions", release)
+
     def test_float_level_releases_to_internal_by_default_or_to_alpha(self):
         release = (ROOT / "Jenkinsfile/android/float-level/release/Jenkinsfile").read_text(encoding="utf-8")
         self.assertIn("packageName: 'com.maksonlee.floatinglevel'", release)

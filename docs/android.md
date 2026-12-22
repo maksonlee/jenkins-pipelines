@@ -178,7 +178,8 @@ the Play files from the approved commit, checks the existing listing text, app d
 configured graphic sets, and replaces only the phone screenshot sets that differ. It includes the
 approved release notes for every listing locale.
 
-Taiwan Weather enables `updateInternalDescriptions: true`. Its approval covers the `en-US` and `zh-TW`
+`updateInternalDescriptions: true` adds the listing descriptions to that update. No job enables it now: Taiwan
+Weather used it for its Internal releases up to 1.0.9. Its approval covers the `en-US` and `zh-TW`
 short and full descriptions and phone screenshots in the same commit. The approval also requires
 `PREVIOUS_INTERNAL_LISTING_SHA256` from the verified predecessor's listing files. In the upload edit,
 the job compares that hash with the live titles and descriptions and requires the approved titles to
@@ -210,10 +211,10 @@ review. A fresh read edit checks the other tracks again and verifies the sole In
 completed status, bundle hash, notes, listing and image hashes. Earlier bundles can remain in the
 bundle inventory. The readback does not establish the result of any Google review or delivery to a tester.
 
-For Taiwan Weather, select `PLAY_TRACK=internal` and `PLAY_RELEASE_STATUS=completed` for an
-approved upload. If Jenkins still shows only the previous `draft` choice after changing the
-job definition, first verify the chosen commit with `PUBLISH_TO_PLAY=false` and the existing
-`draft` choice. The verification run refreshes the job choices and does not contact Play.
+For a verified Internal update, select `PLAY_TRACK=internal` and `PLAY_RELEASE_STATUS=completed` for an
+approved upload. If Jenkins still shows only the previous choices after changing a
+job definition, first verify the chosen commit with `PUBLISH_TO_PLAY=false` and an existing
+choice. The verification run refreshes the job choices and does not contact Play.
 
 Projects with `dataSafetyPath` and `privacyPolicyUrl` offer `PLAY_TRACK=data-safety` for an
 independent declaration. The job validates and archives the CSV from `GIT_REF` and checks the
@@ -236,7 +237,7 @@ verified Internal draft mode.
 | `android/headshot-maker-android/{ci,release}` | package `com.maksonlee.headshotmaker`; internal (default) or alpha; otherwise same as beepbeep |
 | `android/ijing-learning/{ci,release}` | `main`; unit tests, debug lint and both debug APKs; signed AAB with upload certificate verification; Internal completed with the store listing from the same commit; separate Default store listing operation |
 | `android/taiwandrive/{ci,release}` | engine and pack JVM tests; CI also runs the pipeline, server and script Python suites; alpha/internal; no bundled offline pack; signer checked against Vault |
-| `android/taiwan-weather/{ci,release}` | Standard debug outputs with in-process Kotlin. Release adds release lint, verifies the signer, rejects demo resources, and updates a verified existing Internal release to completed with approved descriptions, phone screenshots and release notes. |
+| `android/taiwan-weather/{ci,release}` | Standard debug outputs with in-process Kotlin. Release adds release lint, checks the signer against Vault and rejects demo resources; internal (default) or alpha, as draft (default) or completed, with the store listing from the same commit. |
 | `android/chinese-almanac/{ci,release}` | Standard debug reports and APKs with in-process Kotlin. Release adds release lint, checks the signer against Vault, and defaults to Internal draft; publication is a verified Internal update as completed that replaces the phone screenshot sets that differ. Its Default store listing has a separate metadata operation that can also replace a differing feature graphic. |
 | `android/gst-stream-wall/ci` | own Jenkinsfile: unit tests, debug lint and the shell debug APK in the gst image; one Gradle worker |
 | `android/termstay/ci` | own Jenkinsfile and image (Ubuntu 26.04 with the packages its DEVELOPMENT.md lists): the repository's setup script and `tool/build-android.ps1 -Abi x86_64`, with its own toolchains cached on the agent |

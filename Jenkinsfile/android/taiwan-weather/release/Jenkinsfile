@@ -5,12 +5,12 @@ androidRelease(
     packageName: 'com.maksonlee.taiwanweather',
     verifyTasks: [':app:testDebugUnitTest', ':app:lintDebug', ':app:lintRelease'],
     kotlinInProcess: true,
-    tracks: ['internal'],
+    // internal stays the default. alpha is Closed testing - Alpha, added on 2026-12-23 for the 1.0.10 redesign.
+    tracks: ['internal', 'alpha'],
     releaseStatuses: ['draft', 'completed'],
     verifyUploadCertificate: true,
+    // Each release uploads the store listing from the same commit, as the other standard releases do.
     publishListingsWithRelease: true,
-    verifyInternalUpdate: true,
-    updateInternalDescriptions: true,
     dataSafetyPath: 'distribution/google-play/data-safety.csv',
     privacyPolicyUrl: 'https://taiwan-weather.maksonlee.com/privacy',
     forbiddenAabEntry: '^base/assets/v1/'
