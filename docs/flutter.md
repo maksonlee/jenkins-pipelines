@@ -62,10 +62,13 @@ flutterRelease(
   - Authorized physical devices on the agent are used first. A phone that is asleep or shows its lock screen
     cannot run the tests and is skipped; the job never wakes, unlocks or reconfigures a phone. To use a phone, keep
     it unlocked with **Stay awake** on.
-  - When fewer are usable, including when none is attached, the job starts disposable Android 34 AOSP Pixel 2
-    emulators for this build to make up the difference and removes them afterwards. They run on the owner's Windows
-    PC through `win-emulator` (`<repo>-ci-<build>-<n>`, reached as `127.0.0.1:<port>`; the owner's decision of
-    2026-12-07), which needs `system-images;android-34;default;x86_64` in the PC's SDK. When the PC cannot start
+  - When fewer are usable, including when none is attached, the job starts Android 34 AOSP Pixel 2 emulators for
+    this build to make up the difference and removes them afterwards. They run on the owner's Windows PC through
+    `win-emulator` (reached as `127.0.0.1:<port>`; the owner's decision of 2026-12-07). The first is the PC's
+    prepared CI emulator `ci-api34`, whose saved state `win-emulator` loads read-only: it is booted in seconds and
+    keeps nothing a build changed. Any further ones, and all of them where the PC has no prepared AVD, are
+    disposable (`<repo>-ci-<build>-<n>`) and need `system-images;android-34;default;x86_64` in the PC's SDK; the
+    job deletes them afterwards. When the PC cannot start
     them all, the job removes those it started and starts them all on the agent instead, which needs the same
     image, the emulator, avdmanager and KVM there; without them the job fails before the tests. The log's
     `CONNECTED_EMULATOR_HOST` line says `windows-pc` or `local-kvm`.

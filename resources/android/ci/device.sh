@@ -1,8 +1,11 @@
 #!/bin/bash
-# Install the CI-built app and instrumentation APKs on a disposable emulator and run the project's device runner.
+# Install the CI-built app and instrumentation APKs on an emulator that keeps nothing afterwards and run the
+# project's device runner.
 # - The emulator runs on the owner's Windows PC through win-emulator when it can, so it uses the PC's GPU and none of
-#   this host's memory. The build creates its own AVD there, reaches it through an SSH tunnel as 127.0.0.1:<port>,
-#   and stops and deletes it afterwards.
+#   this host's memory. The build starts the PC's prepared CI AVD, whose saved state win-emulator loads read-only:
+#   it is booted in seconds and drops everything the build changed when it stops. The build reaches it through an
+#   SSH tunnel as 127.0.0.1:<port>. Where the PC has no prepared AVD, the build creates its own AVD there and
+#   deletes it afterwards.
 # - When the PC cannot provide a booted emulator (win-emulator missing, the PC off or nobody signed in, or the
 #   emulator does not boot), the build starts one on this host's KVM with a private ADB server instead. Tests that
 #   fail on the PC are not run again here.
@@ -15,6 +18,8 @@ runner="$PWD/source/${NATIVE_ANDROID_DEVICE_RUNNER:?NATIVE_ANDROID_DEVICE_RUNNER
 sdk="${NATIVE_ANDROID_SDK:-/home/administrator/jenkins/android-cache/flutter-android-sdk}"
 win_emulator="${NATIVE_ANDROID_WIN_EMULATOR:-$HOME/.local/bin/win-emulator}"
 image='system-images;android-34;default;x86_64'
+# The prepared AVD on the PC is made from the same image and device profile; `win-emulator list` marks it with "=".
+pc_prepared_avd='ci-api34'
 app_apks=("$evidence"/apk/debug/*.apk)
 test_apks=("$evidence"/apk/androidTest/*.apk)
 mkdir -p "$evidence/device"
@@ -35,27 +40,40 @@ run_on_pc() (
     fi
     export ADB="$sdk/platform-tools/adb"
     unset ANDROID_SERIAL ADB_SERVER_SOCKET ANDROID_ADB_SERVER_PORT
-    avd="${repo}-ci-${BUILD_NUMBER:-0}"
+    local listing stale own_avd
+    listing=$("$win_emulator" list 2>/dev/null || true)
     # With one executor no other build can be using a CI AVD, so one a killed build left behind is removed.
-    local stale
     while read -r stale; do
         echo "Removing $stale, which an earlier build left on the PC."
         "$win_emulator" stop "$stale" || true
         "$win_emulator" delete "$stale" || true
-    done < <("$win_emulator" list 2>/dev/null | sed -n 's/^\* //p' | grep -Ex "${repo}-ci-[0-9]+" || true)
+    done < <(sed -n 's/^\* //p' <<< "$listing" | grep -Ex "${repo}-ci-[0-9]+" || true)
+    if grep -Fxq "= $pc_prepared_avd" <<< "$listing"; then
+        avd="$pc_prepared_avd"
+        own_avd=false
+        # A killed build can have left it running.
+        "$win_emulator" stop "$avd" || true
+    else
+        avd="${repo}-ci-${BUILD_NUMBER:-0}"
+        own_avd=true
+    fi
 
     cleanup() {
         local exit_status=$?
         trap - EXIT INT TERM
         "$win_emulator" stop "$avd" || true
-        "$win_emulator" delete "$avd" || true
+        if [[ "$own_avd" == true ]]; then
+            "$win_emulator" delete "$avd" || true
+        fi
         exit "$exit_status"
     }
     trap cleanup EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
 
-    "$win_emulator" create "$avd" --image "$image" --device pixel_2 || return 75
+    if [[ "$own_avd" == true ]]; then
+        "$win_emulator" create "$avd" --image "$image" --device pixel_2 || return 75
+    fi
     "$win_emulator" start "$avd" || return 75
     serial=$("$win_emulator" env "$avd" | sed -n 's/^export ANDROID_SERIAL=//p') || return 75
     if [[ ! "$serial" =~ ^127\.0\.0\.1:[0-9]+$ ]]; then

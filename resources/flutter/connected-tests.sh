@@ -4,9 +4,11 @@
 # - Authorized physical devices are used first; connected-device-exclude.txt lists serials or ro.product.model
 #   values to skip. A phone whose screen is not awake or that shows its lock screen cannot run the tests and is
 #   skipped as well; the job never wakes, unlocks or changes the settings of a phone.
-# - When fewer physical devices are usable (including none), this build starts disposable emulators to make up the
-#   difference and removes them afterwards: on the owner's Windows PC through win-emulator, reached through an SSH
-#   tunnel as 127.0.0.1:<port>, or on this host's KVM when the PC cannot provide all of them.
+# - When fewer physical devices are usable (including none), this build starts emulators to make up the difference
+#   and removes them afterwards: on the owner's Windows PC through win-emulator, reached through an SSH tunnel as
+#   127.0.0.1:<port>, or on this host's KVM when the PC cannot provide all of them. On the PC the first one is the
+#   prepared CI AVD, whose saved state win-emulator loads read-only (booted in seconds, nothing kept when it
+#   stops); any further ones, and all of them where the PC has no prepared AVD, are created and deleted by the build.
 # - Emulators this build did not start, including other win-emulator tunnels, and excluded phones are never used:
 #   ANDROID_SERIAL always names exactly the selected devices.
 # Tests run from a clean git archive of the commit with the host Flutter SDK and the host ADB server.
@@ -27,6 +29,8 @@ emulator_bin="${android_sdk}/emulator/emulator"
 avdmanager_bin="${android_sdk}/cmdline-tools/latest/bin/avdmanager"
 emulator_image='system-images;android-34;default;x86_64'
 emulator_image_dir="${android_sdk}/system-images/android-34/default/x86_64"
+# The prepared AVD on the PC is made from the same image and device profile; `win-emulator list` marks it with "=".
+pc_prepared_avd='ci-api34'
 kvm_device="${CONNECTED_KVM_DEVICE:-/dev/kvm}"
 win_emulator="${CONNECTED_WIN_EMULATOR:-$HOME/.local/bin/win-emulator}"
 # AVDs on the PC are named after the repository in PROJECT_REPO (git@github.com:maksonlee/<repo>.git).
@@ -50,7 +54,9 @@ remove_pc_emulators() {
   local avd
   for avd in "${pc_avds[@]}"; do
     pc_emulator stop "${avd}" || true
-    pc_emulator delete "${avd}" || true
+    if [ "${avd}" != "${pc_prepared_avd}" ]; then
+      pc_emulator delete "${avd}" || true
+    fi
   done
   pc_avds=()
   pc_serials=()
@@ -158,16 +164,28 @@ start_pc_emulators() {
     echo "win-emulator is not installed at ${win_emulator}."
     return 1
   fi
-  local stale avd serial index
+  local stale avd serial index listing kind prepared=false
+  listing=$(pc_emulator list 2>/dev/null || true)
   # With one executor no other build can be using a CI AVD, so one a killed build left behind is removed.
   while read -r stale; do
     echo "Removing ${stale}, which an earlier build left on the PC."
     pc_emulator stop "${stale}" || true
     pc_emulator delete "${stale}" || true
-  done < <(pc_emulator list 2>/dev/null | sed -n 's/^\* //p' | grep -Ex "${repo_name}-ci-[0-9]+-[0-9]+" || true)
+  done < <(sed -n 's/^\* //p' <<< "${listing}" | grep -Ex "${repo_name}-ci-[0-9]+-[0-9]+" || true)
+  if grep -Fxq "= ${pc_prepared_avd}" <<< "${listing}"; then
+    prepared=true
+    # A killed build can have left it running.
+    pc_emulator stop "${pc_prepared_avd}" || true
+  fi
   for index in $(seq 1 "${missing}"); do
-    avd="${repo_name}-ci-${BUILD_NUMBER:-0}-${index}"
-    pc_emulator create "${avd}" --image "${emulator_image}" --device pixel_2 || return 1
+    if [ "${index}" = 1 ] && [ "${prepared}" = true ]; then
+      avd="${pc_prepared_avd}"
+      kind=prepared
+    else
+      avd="${repo_name}-ci-${BUILD_NUMBER:-0}-${index}"
+      kind=disposable
+      pc_emulator create "${avd}" --image "${emulator_image}" --device pixel_2 || return 1
+    fi
     pc_avds+=("${avd}")
     pc_emulator start "${avd}" || return 1
     serial=$(pc_emulator env "${avd}" | sed -n 's/^export ANDROID_SERIAL=//p') || return 1
@@ -176,7 +194,7 @@ start_pc_emulators() {
       return 1
     fi
     pc_serials+=("${serial}")
-    echo "Started disposable emulator ${serial} (${avd}, ${emulator_image}) on the Windows PC"
+    echo "Started ${kind} emulator ${serial} (${avd}, ${emulator_image}) on the Windows PC"
   done
 }
 

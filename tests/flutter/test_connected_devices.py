@@ -230,6 +230,40 @@ class ConnectedDevicesTest(unittest.TestCase):
         self.assertEqual(self.lines("pc_adb"), [str(self.tools["adb"][0])])
         self.assertEqual(self.leftovers(), [])
 
+    def test_the_prepared_ci_avd_is_the_first_pc_emulator_and_is_never_deleted(self):
+        image = "--image system-images;android-34;default;x86_64 --device pixel_2"
+        for physical, expected in (
+            (["PHONE1"], ["list ", "stop ci-api34", "start ci-api34", "env ci-api34", "stop ci-api34"]),
+            ([], ["list ", "stop ci-api34", "start ci-api34", "env ci-api34",
+                  f"create classic-calculator-ci-7-2 {image}", "start classic-calculator-ci-7-2",
+                  "env classic-calculator-ci-7-2",
+                  "stop ci-api34", "stop classic-calculator-ci-7-2", "delete classic-calculator-ci-7-2"]),
+        ):
+            with self.subTest(physical=physical):
+                for name in ("flutter_runs", "gradle_serial", "pc_calls", "pc_serials"):
+                    (self.state / name).unlink(missing_ok=True)
+                self.devices(physical, [("PHONE1", "SM-G9910")])
+                # Other prepared AVDs are not CI's.
+                (self.state / "pc_list").write_text("= base-api35\n= ci-api34\n")
+                result = self.run_script(**self.use_windows_pc())
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                self.assertEqual((self.state / "pc_calls").read_text().splitlines(), expected)
+                self.assertIn("Started prepared emulator 127.0.0.1:15641 (ci-api34,", result.stdout.decode())
+                self.assertEqual(self.lines("flutter_runs"), physical + self.lines("pc_serials"))
+                self.assertEqual(self.lines("started"), [])
+
+    def test_a_prepared_ci_avd_that_does_not_start_is_stopped_and_this_host_takes_over(self):
+        self.devices(["PHONE1"], [("PHONE1", "SM-G9910")])
+        (self.state / "pc_list").write_text("= ci-api34\n")
+        result = self.run_script(FAKE_PC_FAIL_START="1", **self.use_windows_pc())
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertIn("The Windows PC could not provide 1 emulator(s), so this host starts them.",
+                      result.stdout.decode())
+        self.assertEqual((self.state / "pc_calls").read_text().splitlines(),
+                         ["list ", "stop ci-api34", "start ci-api34", "stop ci-api34"])
+        self.assertEqual(len(self.lines("started")), 1)
+        self.assertEqual(self.leftovers(), [])
+
     def test_this_host_starts_the_emulators_when_the_pc_cannot_start_them_all(self):
         self.devices([])
         result = self.run_script(FAKE_PC_FAIL_START="2", **self.use_windows_pc())

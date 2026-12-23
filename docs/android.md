@@ -78,21 +78,27 @@ writes `run.json` and `summary.md` and archives everything as `ci-evidence.tar.g
 `deviceRunner` adds a device stage, which:
 
 - checks the APK hashes;
-- creates one disposable Android 34 AOSP Pixel 2 emulator, `<repo>-ci-<build>`, on the owner's Windows PC with
-  `win-emulator` (`~/.local/bin` on the agent; the owner's decision of 2026-12-07). It renders on the PC's GPU, and
-  this host reaches it through an SSH tunnel as `127.0.0.1:<port>` on its own ADB server. An AVD of that pattern
-  that a killed build left on the PC is removed first;
+- starts the prepared CI emulator `ci-api34` (Android 34 AOSP, Pixel 2) on the owner's Windows PC with
+  `win-emulator` (`~/.local/bin` on the agent; the owner's decision of 2026-12-07). `win-emulator` loads its saved
+  state read-only, so it is booted in seconds and keeps nothing a build installed or changed. It renders on the
+  PC's GPU, and this host reaches it through an SSH tunnel as `127.0.0.1:<port>` on its own ADB server. Where the
+  PC has no prepared AVD of that name, the stage creates a disposable emulator of the same kind,
+  `<repo>-ci-<build>`, and deletes it afterwards. An AVD of that pattern that a killed build left on the PC is
+  removed first, and a prepared one it left running is stopped;
 - falls back to the same emulator on this host's KVM, with a private ADB server and per-build Android data, when the
   PC cannot provide a booted one: `win-emulator` is missing, the PC is off or nobody is signed in, or the emulator
   does not boot. Tests that fail on the PC are not run again on this host;
 - runs the repository's runner with both APKs, the emulator's serial and its AVD name;
-- removes the emulator and its data afterwards.
+- stops the emulator afterwards, and removes a disposable one and its data.
 
 `device/emulator-host.txt` and the `deviceEmulator` field of `run.json` record `windows-pc` or `local-kvm`. The
 runner must accept a `127.0.0.1:<port>` serial; learn-chess's runner identifies the AVD by its
 `ro.boot.qemu.avd_name`, because the tunnel does not carry the emulator console.
 
-The PC needs `system-images;android-34;default;x86_64` in its SDK (`D:\Android\Sdk`). For the fallback the worker
+The PC needs `system-images;android-34;default;x86_64` in its SDK (`D:\Android\Sdk`); the prepared AVD is made
+from that image, and `win-emulator list` marks it `=`. An emulator, system image or GPU driver update on the PC
+invalidates its saved state: `win-emulator` then warns that the emulator booted from scratch, which still works and
+still keeps nothing, until the state is saved again. For the fallback the worker
 needs host Python 3, Java for `avdmanager`, the emulator and platform tools, and the same image in its SDK. The
 device stage reports `skipped` when the APKs or the runner are missing, or when the PC has no emulator and this host
 lacks the image or KVM.

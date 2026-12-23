@@ -500,6 +500,31 @@ class AndroidDeviceEmulatorTest(unittest.TestCase):
         self.assertEqual((self.evidence / "device/emulator-host.txt").read_text(),
                          "windows-pc learn-chess-ci-56 127.0.0.1:15641\n")
 
+    def test_device_suite_uses_the_prepared_ci_avd_and_never_deletes_it(self):
+        # Other prepared AVDs are not CI's; a prepared one a killed build left running is stopped first.
+        (self.pc / "list").write_text("= base-api35\n= ci-api34\n* learn-chess-ci-50\n")
+
+        result = self.run_device()
+
+        self.assertEqual(result.returncode, 0, result.stderr.decode() + self.preflight())
+        self.assertEqual(self.calls(), [
+            "list ", "stop learn-chess-ci-50", "delete learn-chess-ci-50",
+            "stop ci-api34", "start ci-api34", "env ci-api34", "stop ci-api34",
+        ])
+        self.assertIn("--serial 127.0.0.1:15641 --avd ci-api34", (self.pc / "runner").read_text())
+        self.assertEqual((self.evidence / "device/emulator-host.txt").read_text(),
+                         "windows-pc ci-api34 127.0.0.1:15641\n")
+
+    def test_a_prepared_ci_avd_that_does_not_start_is_stopped_and_this_host_takes_over(self):
+        (self.pc / "list").write_text("= ci-api34\n")
+
+        result = self.run_device(pc_fail="start")
+
+        self.assertEqual(result.returncode, 3, result.stderr.decode())
+        self.assertIn("The Windows PC could not provide an emulator, so this host starts one.", self.preflight())
+        self.assertEqual(self.calls(), ["list ", "stop ci-api34", "start ci-api34", "stop ci-api34"])
+        self.assertFalse((self.pc / "runner").exists())
+
     def test_device_suite_falls_back_to_this_host_when_the_pc_has_no_emulator(self):
         for case, win_emulator, reason in (
             ("start fails", None, "nobody is signed in"),
