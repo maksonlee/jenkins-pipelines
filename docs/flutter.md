@@ -62,16 +62,19 @@ flutterRelease(
   - Authorized physical devices on the agent are used first. A phone that is asleep or shows its lock screen
     cannot run the tests and is skipped; the job never wakes, unlocks or reconfigures a phone. To use a phone, keep
     it unlocked with **Stay awake** on.
-  - When fewer are usable, including when none is attached, the job starts Android 34 AOSP Pixel 2 emulators for
-    this build to make up the difference and removes them afterwards. They run on the owner's Windows PC through
-    `win-emulator` (reached as `127.0.0.1:<port>`; the owner's decision of 2026-12-07). The first is the PC's
-    prepared CI emulator `ci-api34`, whose saved state `win-emulator` loads read-only: it is booted in seconds and
-    keeps nothing a build changed. Any further ones, and all of them where the PC has no prepared AVD, are
-    disposable (`<repo>-ci-<build>-<n>`) and need `system-images;android-34;default;x86_64` in the PC's SDK; the
-    job deletes them afterwards. When the PC cannot start
-    them all, the job removes those it started and starts them all on the agent instead, which needs the same
-    image, the emulator, avdmanager and KVM there; without them the job fails before the tests. The log's
-    `CONNECTED_EMULATOR_HOST` line says `windows-pc` or `local-kvm`.
+  - When fewer are usable, including when none is attached, the job makes up the difference with Android 34 AOSP
+    Pixel 2 emulators for this build. They run on the owner's Windows PC through `win-emulator` (reached as
+    `127.0.0.1:<port>`; the owner's decision of 2026-12-07), one at a time: the job starts one, runs every test on
+    it, stops it and only then starts the next. Each is the PC's prepared CI emulator `ci-api34`, whose saved state
+    `win-emulator` loads read-only: it is booted in seconds and keeps nothing a build changed, so every start is
+    the same clean device. Where the PC has no prepared AVD, each is a disposable AVD (`<repo>-ci-<build>-<n>`),
+    which needs `system-images;android-34;default;x86_64` in the PC's SDK and is deleted afterwards.
+  - Emulators the PC cannot start run on the agent instead, all at once, which needs the same image, the emulator,
+    avdmanager and KVM there; without them the job fails, before any test when the PC provided none. Tests that
+    already ran on the PC are not run again. The log has a `CONNECTED_EMULATOR_HOST` line that says `windows-pc`
+    or `local-kvm`, or one of each.
+  - Physical devices are tested after the PC's emulators, together with any emulators on the agent. The JUnit
+    results of each PC emulator are kept in a folder of their own (`pc-emulator-<n>`).
   - Emulators the job did not start are never used, including other `win-emulator` tunnels (`127.0.0.1:*`).
 - `connected-device-exclude.txt`: one serial or `ro.product.model` per line (`#` starts a comment). Listed devices
   are skipped and do not count toward the minimum.

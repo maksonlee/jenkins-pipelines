@@ -50,8 +50,11 @@ echo "$ANDROID_AVD_HOME" > "$FAKE_STATE/avd_home"
 FAKE_FLUTTER = r"""#!/bin/bash
 if [[ "$1" == test ]]; then echo "$4" >> "$FAKE_STATE/flutter_runs"; fi
 """
+# Records the devices of each run and leaves a JUnit result where AGP does, below the directory it is started in.
 FAKE_GRADLEW = """#!/bin/bash
-echo "$ANDROID_SERIAL" > "$FAKE_STATE/gradle_serial"
+echo "$ANDROID_SERIAL" >> "$FAKE_STATE/gradle_serial"
+mkdir -p build/app/outputs/androidTest-results/connected
+echo "$ANDROID_SERIAL" > build/app/outputs/androidTest-results/connected/TEST-device.xml
 """
 # Records each win-emulator call; the nth AVD it starts is reached as 127.0.0.1:1564(2n-1). With FAKE_PC_FAIL_START=n
 # the nth start fails, as it does when the PC is off or its emulator does not boot.
@@ -202,7 +205,7 @@ class ConnectedDevicesTest(unittest.TestCase):
         fake.chmod(0o755)
         return {"CONNECTED_WIN_EMULATOR": str(fake)}
 
-    def test_missing_devices_are_made_up_by_emulators_on_the_windows_pc(self):
+    def test_missing_devices_are_made_up_by_emulators_on_the_windows_pc_one_at_a_time(self):
         # Another session's win-emulator tunnel is not this build's device.
         self.devices(["127.0.0.1:15699"])
         (self.state / "pc_list").write_text("* classic-calculator-ci-3-1\n* classic-calculator-ci-probe\n"
@@ -212,33 +215,33 @@ class ConnectedDevicesTest(unittest.TestCase):
         out = result.stdout.decode()
         self.assertIn("Ignoring 127.0.0.1:15699", out)
         self.assertIn("CONNECTED_EMULATOR_HOST=windows-pc", out)
+        self.assertEqual(out.count("CONNECTED_EMULATOR_HOST="), 1)
         pc = self.lines("pc_serials")
         self.assertEqual(pc, ["127.0.0.1:15641", "127.0.0.1:15643"])
         self.assertEqual(self.lines("started"), [])
         self.assertEqual(self.lines("flutter_runs"), pc)
-        self.assertEqual(self.lines("gradle_serial"), [",".join(pc)])
+        # One Gradle run for each emulator, and the results of each are kept.
+        self.assertEqual(self.lines("gradle_serial"), pc)
+        results = self.workspace / "source/build/app/outputs/androidTest-results/connected"
+        self.assertEqual([(results / f"pc-emulator-{n}/TEST-device.xml").read_text().strip() for n in (1, 2)], pc)
+        # The first emulator is stopped and deleted before the second is created.
         image = "--image system-images;android-34;default;x86_64 --device pixel_2"
         self.assertEqual((self.state / "pc_calls").read_text().splitlines(), [
             "list ", "stop classic-calculator-ci-3-1", "delete classic-calculator-ci-3-1",
             f"create classic-calculator-ci-7-1 {image}", "start classic-calculator-ci-7-1",
             "env classic-calculator-ci-7-1",
+            "stop classic-calculator-ci-7-1", "delete classic-calculator-ci-7-1",
             f"create classic-calculator-ci-7-2 {image}", "start classic-calculator-ci-7-2",
             "env classic-calculator-ci-7-2",
-            "stop classic-calculator-ci-7-1", "delete classic-calculator-ci-7-1",
             "stop classic-calculator-ci-7-2", "delete classic-calculator-ci-7-2",
         ])
         self.assertEqual(self.lines("pc_adb"), [str(self.tools["adb"][0])])
         self.assertEqual(self.leftovers(), [])
 
-    def test_the_prepared_ci_avd_is_the_first_pc_emulator_and_is_never_deleted(self):
-        image = "--image system-images;android-34;default;x86_64 --device pixel_2"
-        for physical, expected in (
-            (["PHONE1"], ["list ", "stop ci-api34", "start ci-api34", "env ci-api34", "stop ci-api34"]),
-            ([], ["list ", "stop ci-api34", "start ci-api34", "env ci-api34",
-                  f"create classic-calculator-ci-7-2 {image}", "start classic-calculator-ci-7-2",
-                  "env classic-calculator-ci-7-2",
-                  "stop ci-api34", "stop classic-calculator-ci-7-2", "delete classic-calculator-ci-7-2"]),
-        ):
+    def test_the_prepared_ci_avd_is_every_pc_emulator_in_turn_and_is_never_deleted(self):
+        once = ["start ci-api34", "env ci-api34", "stop ci-api34"]
+        for physical, expected in ((["PHONE1"], ["list ", "stop ci-api34"] + once),
+                                   ([], ["list ", "stop ci-api34"] + once + once)):
             with self.subTest(physical=physical):
                 for name in ("flutter_runs", "gradle_serial", "pc_calls", "pc_serials"):
                     (self.state / name).unlink(missing_ok=True)
@@ -249,7 +252,9 @@ class ConnectedDevicesTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr.decode())
                 self.assertEqual((self.state / "pc_calls").read_text().splitlines(), expected)
                 self.assertIn("Started prepared emulator 127.0.0.1:15641 (ci-api34,", result.stdout.decode())
-                self.assertEqual(self.lines("flutter_runs"), physical + self.lines("pc_serials"))
+                # Physical devices are tested after the PC's emulators.
+                self.assertEqual(self.lines("flutter_runs"), self.lines("pc_serials") + physical)
+                self.assertEqual(self.lines("gradle_serial"), self.lines("pc_serials") + physical)
                 self.assertEqual(self.lines("started"), [])
 
     def test_a_prepared_ci_avd_that_does_not_start_is_stopped_and_this_host_takes_over(self):
@@ -264,29 +269,39 @@ class ConnectedDevicesTest(unittest.TestCase):
         self.assertEqual(len(self.lines("started")), 1)
         self.assertEqual(self.leftovers(), [])
 
-    def test_this_host_starts_the_emulators_when_the_pc_cannot_start_them_all(self):
-        self.devices([])
-        result = self.run_script(FAKE_PC_FAIL_START="2", **self.use_windows_pc())
-        self.assertEqual(result.returncode, 0, result.stderr.decode())
-        self.assertIn("The Windows PC could not provide 2 emulator(s), so this host starts them.",
-                      result.stdout.decode())
-        emulators = self.lines("started")
-        self.assertEqual(len(emulators), 2)
-        self.assertEqual(self.lines("flutter_runs"), emulators)
-        calls = (self.state / "pc_calls").read_text().splitlines()
-        for avd in ("classic-calculator-ci-7-1", "classic-calculator-ci-7-2"):
-            self.assertIn(f"stop {avd}", calls)
-            self.assertIn(f"delete {avd}", calls)
-        self.assertEqual(self.leftovers(), [])
+    def test_this_host_starts_the_emulators_the_pc_could_not_start(self):
+        for fail_start, on_pc, on_host in (("1", 0, 2), ("2", 1, 1)):
+            with self.subTest(fail_start=fail_start):
+                for name in ("flutter_runs", "gradle_serial", "pc_calls", "pc_serials", "started", "killed",
+                             "emulators"):
+                    (self.state / name).unlink(missing_ok=True)
+                self.devices([])
+                result = self.run_script(FAKE_PC_FAIL_START=fail_start, **self.use_windows_pc())
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                out = result.stdout.decode()
+                self.assertIn(f"The Windows PC could not provide {on_host} emulator(s), so this host starts them.",
+                              out)
+                self.assertEqual(out.count("CONNECTED_EMULATOR_HOST=windows-pc"), on_pc)
+                self.assertEqual(out.count("CONNECTED_EMULATOR_HOST=local-kvm"), 1)
+                emulators = self.lines("started")
+                self.assertEqual(len(emulators), on_host)
+                # What ran on the PC is not run again on this host.
+                self.assertEqual(len(self.lines("pc_serials")), on_pc)
+                self.assertEqual(self.lines("flutter_runs"), self.lines("pc_serials") + emulators)
+                calls = (self.state / "pc_calls").read_text().splitlines()
+                for index in range(1, int(fail_start) + 1):
+                    self.assertIn(f"stop classic-calculator-ci-7-{index}", calls)
+                    self.assertIn(f"delete classic-calculator-ci-7-{index}", calls)
+                self.assertEqual(self.leftovers(), [])
 
-    def test_a_failing_test_still_removes_the_pc_emulators(self):
+    def test_a_failing_test_stops_the_pc_emulator_and_starts_no_further_one(self):
         self.devices([])
         self.tools["flutter"][0].write_text("#!/bin/bash\n[[ $1 == test ]] && exit 9\nexit 0\n")
         result = self.run_script(**self.use_windows_pc())
         self.assertEqual(result.returncode, 9)
         calls = (self.state / "pc_calls").read_text().splitlines()
-        self.assertEqual(calls[-4:], ["stop classic-calculator-ci-7-1", "delete classic-calculator-ci-7-1",
-                                      "stop classic-calculator-ci-7-2", "delete classic-calculator-ci-7-2"])
+        self.assertEqual(calls[-2:], ["stop classic-calculator-ci-7-1", "delete classic-calculator-ci-7-1"])
+        self.assertNotIn("start classic-calculator-ci-7-2", calls)
 
 
 if __name__ == "__main__":
