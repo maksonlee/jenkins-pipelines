@@ -56,8 +56,7 @@ def rolloutFraction(Map release) {
 
 // Checks the release notes of a track with the tool the upload uses (resources/play/release_notes.py: every language
 // directory needs a non-empty <track>.txt or default.txt of at most 500 characters) and writes them to output as
-// language to text. The tool runs from the workspace's temporary directory, so a checkout stays clean; '/dev/null'
-// only checks.
+// language to text. The tool runs from the workspace's temporary directory, so a checkout stays clean.
 def releaseNotes(String notesDir, String track, String output) {
     def tool = "${pwd(tmp: true)}/play-tools/release_notes.py"
     writeFile file: tool, text: libraryResource('play/release_notes.py')
@@ -69,6 +68,18 @@ trap 'rm -f -- "$RELEASE_NOTES_TOOL"' EXIT
 python3 -I "$RELEASE_NOTES_TOOL" "$RELEASE_NOTES_DIR" "$PLAY_TRACK" > "$RELEASE_NOTES_OUTPUT"
 '''
     }
+}
+
+// The notes the upload approval shows: the en-US notes, or else the first language's, from a file releaseNotes wrote.
+def approvalNotes(String notesJson) {
+    def notes = ''
+    withEnv(["RELEASE_NOTES_JSON=${notesJson}"]) {
+        notes = sh(returnStdout: true, script: '''#!/bin/bash
+set -euo pipefail
+python3 -I -c 'import json, os; notes = json.load(open(os.environ["RELEASE_NOTES_JSON"], encoding="utf-8")); print(notes.get("en-US") or notes[sorted(notes)[0]])'
+''').trim()
+    }
+    return notes
 }
 
 // Where an approved release goes, for its approval: "Google Play alpha as inProgress at 0.05".

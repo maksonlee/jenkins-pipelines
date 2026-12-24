@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -212,20 +213,49 @@ class AndroidReleaseContractTest(unittest.TestCase):
                          "toBigDecimal", "Replace the Google Play store listing"):
                 self.assertNotIn(gone, step)
         self.assertIn("return ['internal', 'alpha', 'beta', 'production']", RELEASE)
-        # The release notes are checked before the build with the tool the upload uses, outside the checkout.
+        # The release notes are checked before the build with the tool the upload uses, outside the checkout, and
+        # both upload approvals show them.
         fetch = STEP[STEP.index("stage('Fetch code')"):STEP.index("stage('Test, lint, build & sign AAB')")]
+        self.assertIn('def notes = "${pwd(tmp: true)}/play-release-notes.json"\n', fetch)
         self.assertIn('playRelease.releaseNotes("${config.module}/src/main/play/release-notes", params.PLAY_TRACK,\n'
-                      "                                        '/dev/null')", fetch)
+                      "                                        notes)\n", fetch)
+        self.assertIn("env.PLAY_RELEASE_NOTES = playRelease.approvalNotes(notes)", fetch)
         self.assertIn("playRelease.releaseNotes(\"${env.PLAY_METADATA_ROOT}/release-notes\", track, "
                       "'.play-release-notes.json')", flutter_helper)
-        notes = RELEASE[RELEASE.index("def releaseNotes("):RELEASE.index("def destination(")]
+        self.assertIn("env.PLAY_RELEASE_NOTES = playRelease.approvalNotes('.play-release-notes.json')", flutter_helper)
+        self.assertNotIn("python3", flutter_helper[flutter_helper.index("def loadReleaseNotes("):])
+        for step in (STEP, FLUTTER_RELEASE):
+            approval = step[step.index("stage('Approve Google Play upload')"):step.index("stage('Publish to Google Play')")
+                            if "stage('Publish to Google Play')" in step else step.index("stage('Upload to Google Play')")]
+            self.assertIn('Release notes: ${env.PLAY_RELEASE_NOTES}', approval)
+        notes = RELEASE[RELEASE.index("def releaseNotes("):RELEASE.index("def approvalNotes(")]
         self.assertIn("def tool = \"${pwd(tmp: true)}/play-tools/release_notes.py\"", notes)
         self.assertIn("libraryResource('play/release_notes.py')", notes)
         self.assertIn('python3 -I "$RELEASE_NOTES_TOOL"', notes)
+        # The own release Jenkinsfiles that resolve GIT_REF themselves use the same rule.
+        for job in ("android/gst-stream-wall/release", "unity/math-runner-android-build-in-docker"):
+            with self.subTest(job=job):
+                jenkinsfile = (ROOT / "Jenkinsfile" / job / "Jenkinsfile").read_text(encoding="utf-8")
+                self.assertIn("def gitRef = playRelease.gitRef(params.GIT_REF, 'main')", jenkinsfile)
+                self.assertNotIn("GIT_REF must be", jenkinsfile)
         # Both store-listing approvals are the same sentence.
         for step in (STEP, FLUTTER_RELEASE):
             approval = step[step.index("stage('Approve Play store listing')"):step.index("stage('Update Play store listing')")]
             self.assertIn("input message: playRelease.storeListingApproval(packageName: ", approval)
+
+    def test_approvals_show_the_en_us_notes_or_else_the_first_language(self):
+        rule = RELEASE[RELEASE.index("def approvalNotes("):RELEASE.index("def destination(")]
+        code = re.search(r"python3 -I -c '([^']+)'", rule).group(1)
+        for notes, shown in (({"zh-TW": "\u4fee\u6b63", "en-US": "Fixes\nand more"}, "Fixes\nand more"),
+                             ({"zh-TW": "\u4fee\u6b63", "ja-JP": "\u4fee\u6b63\u3057\u305f"}, "\u4fee\u6b63\u3057\u305f")):
+            with self.subTest(notes=notes):
+                path = self.workspace / "notes.json"
+                path.write_text(json.dumps(notes, ensure_ascii=False), encoding="utf-8")
+                result = subprocess.run(["python3", "-I", "-c", code],
+                                        env={"PATH": os.environ["PATH"], "RELEASE_NOTES_JSON": str(path)},
+                                        capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                self.assertEqual(result.stdout.decode("utf-8").strip(), shown)
 
     def test_store_listing_operation_plans_builds_nothing_and_applies_only_after_its_approval(self):
         self.assertIn("config.storeListingOperation = config.publishListingsWithRelease && !config.verifyInternalDraft &&\n"

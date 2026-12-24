@@ -95,10 +95,13 @@ def call(Map cfg) {
                                     env.RELEASE_COMMIT = sh(returnStdout: true,
                                         script: libraryResource('android/release/resolve-commit.sh')).trim()
                                 }
-                                // The notes are checked before the build; the upload collects them again with the same tool.
+                                // The notes are checked before the build, outside the checkout, and the approval shows
+                                // them; the upload collects them again with the same tool.
                                 if (params.PLAY_TRACK in config.tracks) {
+                                    def notes = "${pwd(tmp: true)}/play-release-notes.json"
                                     playRelease.releaseNotes("${config.module}/src/main/play/release-notes", params.PLAY_TRACK,
-                                        '/dev/null')
+                                        notes)
+                                    env.PLAY_RELEASE_NOTES = playRelease.approvalNotes(notes)
                                 }
                                 currentBuild.description = "${config.repo} ${env.RELEASE_COMMIT.take(12)}"
                             }
@@ -199,6 +202,7 @@ def call(Map cfg) {
                             (config.updateInternalDescriptions ? ', with the en-US and zh-TW short and full descriptions and phone screenshots from this commit?' :
                                 config.verifyInternalUpdate ? ', with the phone screenshots from this commit?' :
                                 config.publishListingsWithRelease ? ', together with the store listing from this commit?' : '?') +
+                            " Release notes: ${env.PLAY_RELEASE_NOTES}" +
                             (config.approvalNote ? " ${config.approvalNote}" : '')
                         if (config.verifyInternalUpdate) {
                             def approvalFields = [

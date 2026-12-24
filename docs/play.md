@@ -4,7 +4,9 @@
 with the same library code, so the rules on this page hold for both:
 
 - `vars/playRelease.groovy` holds the release rules: the tracks and statuses, `GIT_REF`, the staged rollout
-  fraction, the release notes check and the wording the approvals share. It reads no credentials.
+  fraction, the release notes check and the wording the approvals share. It reads no credentials. The
+  `android/gst-stream-wall/release` and `unity/math-runner-android-build-in-docker` jobs, which have their own
+  Jenkinsfiles, check `GIT_REF` with it too.
 - `vars/playUpload.groovy` and the tools in `resources/play` are the only code that talks to Google Play. They read
   the service account from Vault `secret/jenkins/mobile/shared/play-service` only after a manual approval. The
   listing tools take their common rules (layout, text limits, contact formats, the approved plan, the edit commit)
@@ -34,9 +36,10 @@ needs a non-empty `<track>.txt` or `default.txt` (an empty or whitespace-only tr
 `fil`. At least one language is required.
 
 `resources/play/release_notes.py` is the one implementation of that rule. Both release steps run it before the build
-(`playRelease.releaseNotes`), and the log names the file each language uses. The native upload collects the notes
-again from the same commit; a Flutter release writes them to `.play-release-notes.json` once, and its approval shows
-the `en-US` notes, or else those of the first language. The Unity math-runner job runs the same tool.
+(`playRelease.releaseNotes`), and the log names the file each language uses. Both upload approvals show the `en-US`
+notes, or else those of the first language (`playRelease.approvalNotes`). The native upload collects the notes again
+from the same commit; a Flutter release writes them to `.play-release-notes.json` once. The Unity math-runner job runs
+the same tool.
 
 ## Store listing
 
@@ -77,6 +80,6 @@ selected commit, without a release. Native projects in a guarded Internal mode (
 
 ## Approvals
 
-The approvals follow the release standard in [jobs.md](jobs.md#standards). Both release steps also say whether the
-store listing goes with the release; the native approval names the signer certificate, and the Flutter approval shows
-the release notes.
+The approvals follow the release standard in [jobs.md](jobs.md#standards). Both upload approvals also say whether
+the store listing goes with the release and show the release notes; the native approval also names the signer
+certificate.

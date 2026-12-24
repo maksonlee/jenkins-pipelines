@@ -127,7 +127,7 @@ release notes, store listing, approvals) are in [play.md](play.md). The stages r
 1. **Resolve.** `GIT_REF` must be the branch or a full commit SHA contained in `origin/<branch>`. The checkout must be
    clean and must not contain any `forbiddenPaths`. This is checked before any signing material is read.
 2. **Release notes.** `<module>/src/main/play/release-notes/` is checked with the shared rule
-   ([play.md](play.md#release-notes)) before anything is built.
+   ([play.md](play.md#release-notes)) before anything is built; the approval shows them.
 3. **Build.** `gradleRelease(':<module>:bundleRelease', extraArgs: verifyTasks)`. Signing comes from Vault
    `secret/jenkins/mobile/shared/upload-key` (`upload_jks_b64`, `store_password`, `key_password`, `key_alias`), the upload key all
    native apps share, through the `SIGNING_*` environment variables. An app registered in Play with its own key sets
@@ -147,7 +147,7 @@ release notes, store listing, approvals) are in [play.md](play.md). The stages r
    The AAB, its `.sha256`, the signature report, the manifest summary and the bundletool output are archived and
    fingerprinted.
 5. **Approve** (only with `PUBLISH_TO_PLAY`). The input names the package, version, commit, AAB SHA-256, signer, track,
-   status and, for `inProgress`, the rollout fraction. It times out after 60 minutes.
+   status and, for `inProgress`, the rollout fraction, and shows the release notes. It times out after 60 minutes.
 6. **Publish.** The verified AAB is checked against its recorded SHA-256 and staged alone in
    `<module>/build/outputs/play-publication`. Then the `playUpload` step reads
    `secret/jenkins/mobile/shared/play-service` and runs the shared Play tools in `resources/play`, the same step

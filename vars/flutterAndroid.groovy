@@ -117,14 +117,11 @@ def resolveVersion() {
     echo "Release version: ${env.PLAY_VERSION_NAME}+${env.PLAY_VERSION_CODE}"
 }
 
-// Collect the release notes of the track into .play-release-notes.json with the shared rule (playRelease.releaseNotes)
-// and keep the en-US notes, or else the first language's, in PLAY_RELEASE_NOTES for the approval.
+// Collect the release notes of the track into .play-release-notes.json, which the upload sends, with the shared rule
+// (playRelease.releaseNotes) and keep the notes the approval shows in PLAY_RELEASE_NOTES.
 def loadReleaseNotes(String track) {
     playRelease.releaseNotes("${env.PLAY_METADATA_ROOT}/release-notes", track, '.play-release-notes.json')
-    env.PLAY_RELEASE_NOTES = sh(returnStdout: true, script: '''#!/bin/bash
-set -euo pipefail
-python3 -I -c 'import json; notes = json.load(open(".play-release-notes.json", encoding="utf-8")); print(notes.get("en-US") or notes[sorted(notes)[0]])'
-''').trim()
+    env.PLAY_RELEASE_NOTES = playRelease.approvalNotes('.play-release-notes.json')
 }
 
 // A project that sends its store listing with releases must keep one; the approval names it.
