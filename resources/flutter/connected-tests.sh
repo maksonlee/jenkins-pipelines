@@ -8,9 +8,10 @@
 #   and removes them afterwards: on the owner's Windows PC through win-emulator, reached through an SSH tunnel as
 #   127.0.0.1:<port>, or on this host's KVM for those the PC cannot provide.
 # - The PC runs one emulator at a time: the build starts one, runs every test on it, stops it and only then starts
-#   the next. Each is the prepared CI AVD, whose saved state win-emulator loads read-only (booted in seconds,
-#   nothing kept when it stops, so every start is the same clean device); where the PC has no prepared AVD, the
-#   build creates and deletes an AVD for each. Physical devices and this host's emulators are tested afterwards.
+#   the next. They are the prepared CI AVDs in turn, a recent Android version first and then an older one, whose
+#   saved states win-emulator loads read-only (booted in seconds, nothing kept when they stop, so every start is
+#   the same clean device); where the PC has no prepared AVD, the build creates and deletes an AVD for each.
+#   Physical devices and this host's emulators are tested afterwards.
 # - Emulators this build did not start, including other win-emulator tunnels, and excluded phones are never used:
 #   ANDROID_SERIAL always names exactly the selected devices.
 # Tests run from a clean git archive of the commit with the host Flutter SDK and the host ADB server.
@@ -31,8 +32,9 @@ emulator_bin="${android_sdk}/emulator/emulator"
 avdmanager_bin="${android_sdk}/cmdline-tools/latest/bin/avdmanager"
 emulator_image='system-images;android-34;default;x86_64'
 emulator_image_dir="${android_sdk}/system-images/android-34/default/x86_64"
-# The prepared AVD on the PC is made from the same image and device profile; `win-emulator list` marks it with "=".
-pc_prepared_avd='ci-api34'
+# The PC's prepared CI AVDs, in the order they stand in for missing devices; `win-emulator list` marks them with
+# "=". The first is made from the image and device profile above, the second from the same profile with Android 11.
+pc_prepared_avds=('ci-api34' 'ci-api30')
 kvm_device="${CONNECTED_KVM_DEVICE:-/dev/kvm}"
 win_emulator="${CONNECTED_WIN_EMULATOR:-$HOME/.local/bin/win-emulator}"
 # AVDs on the PC are named after the repository in PROJECT_REPO (git@github.com:maksonlee/<repo>.git).
@@ -49,7 +51,9 @@ emulator_serials=()
 # The one emulator this build has running on the PC, if any.
 pc_avd=""
 pc_serial=""
-pc_prepared=false
+pc_disposable=false
+# The prepared CI AVDs the PC really has.
+pc_ready_avds=()
 connected_checkout=""
 pc_emulator() {
   ADB="${adb_bin}" "${win_emulator}" "$@"
@@ -57,7 +61,7 @@ pc_emulator() {
 stop_pc_emulator() {
   if [ -n "${pc_avd}" ]; then
     pc_emulator stop "${pc_avd}" || true
-    if [ "${pc_avd}" != "${pc_prepared_avd}" ]; then
+    if [ "${pc_disposable}" = true ]; then
       pc_emulator delete "${pc_avd}" || true
     fi
   fi
@@ -161,14 +165,14 @@ else:
 PY
 }
 
-# Looks at the PC: removes what a killed build left there and finds out whether it has the prepared AVD. Returns
-# nonzero when win-emulator is not installed.
+# Looks at the PC: removes what a killed build left there and finds out which prepared AVDs it has. Returns nonzero
+# when win-emulator is not installed.
 prepare_pc() {
   if [ ! -x "${win_emulator}" ]; then
     echo "win-emulator is not installed at ${win_emulator}."
     return 1
   fi
-  local stale listing
+  local stale listing avd
   listing=$(pc_emulator list 2>/dev/null || true)
   # With one executor no other build can be using a CI AVD, so one a killed build left behind is removed.
   while read -r stale; do
@@ -176,25 +180,28 @@ prepare_pc() {
     pc_emulator stop "${stale}" || true
     pc_emulator delete "${stale}" || true
   done < <(sed -n 's/^\* //p' <<< "${listing}" | grep -Ex "${repo_name}-ci-[0-9]+-[0-9]+" || true)
-  if grep -Fxq "= ${pc_prepared_avd}" <<< "${listing}"; then
-    pc_prepared=true
-    # A killed build can have left it running.
-    pc_emulator stop "${pc_prepared_avd}" || true
-  fi
+  for avd in "${pc_prepared_avds[@]}"; do
+    if grep -Fxq "= ${avd}" <<< "${listing}"; then
+      pc_ready_avds+=("${avd}")
+      # A killed build can have left it running.
+      pc_emulator stop "${avd}" || true
+    fi
+  done
 }
 
 # Starts the PC's emulator for missing device $1 and sets pc_avd and pc_serial. Returns nonzero when the PC cannot
 # provide it; the caller stops what was started.
 start_pc_emulator() {
-  local avd kind
-  if [ "${pc_prepared}" = true ]; then
-    pc_avd="${pc_prepared_avd}"
+  local avd kind release
+  if [ "${#pc_ready_avds[@]}" -gt 0 ]; then
+    pc_avd="${pc_ready_avds[$((($1 - 1) % ${#pc_ready_avds[@]}))]}"
     kind=prepared
   else
     avd="${repo_name}-ci-${BUILD_NUMBER:-0}-$1"
     kind=disposable
     pc_emulator create "${avd}" --image "${emulator_image}" --device pixel_2 || return 1
     pc_avd="${avd}"
+    pc_disposable=true
   fi
   pc_emulator start "${pc_avd}" || return 1
   pc_serial=$(pc_emulator env "${pc_avd}" | sed -n 's/^export ANDROID_SERIAL=//p') || return 1
@@ -202,7 +209,8 @@ start_pc_emulator() {
     echo "win-emulator gave no serial for ${pc_avd}."
     return 1
   fi
-  echo "Started ${kind} emulator ${pc_serial} (${pc_avd}, ${emulator_image}) on the Windows PC"
+  release=$("${adb_bin}" -s "${pc_serial}" shell getprop ro.build.version.release 2>/dev/null | tr -d '\r' || true)
+  echo "Started ${kind} emulator ${pc_serial} (${pc_avd}, Android ${release:-unknown}) on the Windows PC"
 }
 
 export ANDROID_HOME="${android_sdk}"

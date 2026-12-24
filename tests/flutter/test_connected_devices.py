@@ -22,6 +22,7 @@ if [[ "$1" == -s ]]; then
   case "$*" in
     "shell getprop ro.product.model") grep "^$serial " "$state/models" | cut -d' ' -f2 ;;
     "shell getprop sys.boot_completed") grep -qx "$serial" "$state/emulators" 2>/dev/null && echo 1 ;;
+    "shell getprop ro.build.version.release") sed -n "s/^$serial //p" "$state/pc_releases" 2>/dev/null ;;
     "shell dumpsys power")
       if grep -qx "$serial" "$state/asleep" 2>/dev/null; then echo '  mWakefulness=Dozing'; else echo '  mWakefulness=Awake'; fi ;;
     "shell dumpsys window")
@@ -56,8 +57,9 @@ echo "$ANDROID_SERIAL" >> "$FAKE_STATE/gradle_serial"
 mkdir -p build/app/outputs/androidTest-results/connected
 echo "$ANDROID_SERIAL" > build/app/outputs/androidTest-results/connected/TEST-device.xml
 """
-# Records each win-emulator call; the nth AVD it starts is reached as 127.0.0.1:1564(2n-1). With FAKE_PC_FAIL_START=n
-# the nth start fails, as it does when the PC is off or its emulator does not boot.
+# Records each win-emulator call; the nth AVD it starts is reached as 127.0.0.1:1564(2n-1) and runs the Android
+# version of its name (14 without one). With FAKE_PC_FAIL_START=n the nth start fails, as it does when the PC is
+# off or its emulator does not boot.
 FAKE_WIN_EMULATOR = r"""#!/bin/bash
 command=$1; shift
 echo "$command $*" >> "$FAKE_STATE/pc_calls"
@@ -71,6 +73,8 @@ case $command in
   env)
     serial="127.0.0.1:$((15639 + 2 * $(grep -c '^env ' "$FAKE_STATE/pc_calls")))"
     echo "$serial" >> "$FAKE_STATE/pc_serials"
+    case $1 in ci-api30) release=11 ;; *) release=14 ;; esac
+    echo "$serial $release" >> "$FAKE_STATE/pc_releases"
     printf 'unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_PORT\nexport ANDROID_SERIAL=%s\n' "$serial" ;;
 esac
 """
@@ -238,36 +242,56 @@ class ConnectedDevicesTest(unittest.TestCase):
         self.assertEqual(self.lines("pc_adb"), [str(self.tools["adb"][0])])
         self.assertEqual(self.leftovers(), [])
 
-    def test_the_prepared_ci_avd_is_every_pc_emulator_in_turn_and_is_never_deleted(self):
-        once = ["start ci-api34", "env ci-api34", "stop ci-api34"]
-        for physical, expected in ((["PHONE1"], ["list ", "stop ci-api34"] + once),
-                                   ([], ["list ", "stop ci-api34"] + once + once)):
-            with self.subTest(physical=physical):
-                for name in ("flutter_runs", "gradle_serial", "pc_calls", "pc_serials"):
+    def test_the_prepared_ci_avds_are_the_pc_emulators_in_turn_and_are_never_deleted(self):
+        def once(avd):
+            return [f"start {avd}", f"env {avd}", f"stop {avd}"]
+
+        # Other prepared AVDs are not CI's.
+        both = "= base-api30\n= base-api35\n= ci-api30\n= ci-api34\n"
+        ready = ["list ", "stop ci-api34", "stop ci-api30"]
+        for listing, physical, minimum, expected, versions in (
+                (both, [], 2, ready + once("ci-api34") + once("ci-api30"), [14, 11]),
+                (both, ["PHONE1"], 2, ready + once("ci-api34"), [14]),
+                (both, [], 3, ready + once("ci-api34") + once("ci-api30") + once("ci-api34"), [14, 11, 14]),
+                # A PC with only one of them uses it for every missing device.
+                ("= ci-api34\n", [], 2, ["list ", "stop ci-api34"] + once("ci-api34") * 2, [14, 14])):
+            with self.subTest(listing=listing, physical=physical, minimum=minimum):
+                for name in ("flutter_runs", "gradle_serial", "pc_calls", "pc_serials", "pc_releases"):
                     (self.state / name).unlink(missing_ok=True)
                 self.devices(physical, [("PHONE1", "SM-G9910")])
-                # Other prepared AVDs are not CI's.
-                (self.state / "pc_list").write_text("= base-api35\n= ci-api34\n")
+                (self.workspace / "source/connected-device-minimum.txt").write_text(f"{minimum}\n")
+                (self.state / "pc_list").write_text(listing)
                 result = self.run_script(**self.use_windows_pc())
                 self.assertEqual(result.returncode, 0, result.stderr.decode())
                 self.assertEqual((self.state / "pc_calls").read_text().splitlines(), expected)
-                self.assertIn("Started prepared emulator 127.0.0.1:15641 (ci-api34,", result.stdout.decode())
+                started = [line for line in result.stdout.decode().splitlines() if line.startswith("Started ")]
+                self.assertEqual(started, [
+                    f"Started prepared emulator {serial} ({'ci-api34' if version == 14 else 'ci-api30'}, "
+                    f"Android {version}) on the Windows PC"
+                    for serial, version in zip(self.lines("pc_serials"), versions, strict=True)])
                 # Physical devices are tested after the PC's emulators.
                 self.assertEqual(self.lines("flutter_runs"), self.lines("pc_serials") + physical)
                 self.assertEqual(self.lines("gradle_serial"), self.lines("pc_serials") + physical)
                 self.assertEqual(self.lines("started"), [])
 
     def test_a_prepared_ci_avd_that_does_not_start_is_stopped_and_this_host_takes_over(self):
-        self.devices(["PHONE1"], [("PHONE1", "SM-G9910")])
-        (self.state / "pc_list").write_text("= ci-api34\n")
-        result = self.run_script(FAKE_PC_FAIL_START="1", **self.use_windows_pc())
-        self.assertEqual(result.returncode, 0, result.stderr.decode())
-        self.assertIn("The Windows PC could not provide 1 emulator(s), so this host starts them.",
-                      result.stdout.decode())
-        self.assertEqual((self.state / "pc_calls").read_text().splitlines(),
-                         ["list ", "stop ci-api34", "start ci-api34", "stop ci-api34"])
-        self.assertEqual(len(self.lines("started")), 1)
-        self.assertEqual(self.leftovers(), [])
+        ready = ["list ", "stop ci-api34", "stop ci-api30"]
+        for physical, fail_start, expected in (
+                (["PHONE1"], "1", ready + ["start ci-api34", "stop ci-api34"]),
+                ([], "2", ready + ["start ci-api34", "env ci-api34", "stop ci-api34",
+                                   "start ci-api30", "stop ci-api30"])):
+            with self.subTest(fail_start=fail_start):
+                for name in ("flutter_runs", "pc_calls", "pc_serials", "started", "killed", "emulators"):
+                    (self.state / name).unlink(missing_ok=True)
+                self.devices(physical, [("PHONE1", "SM-G9910")])
+                (self.state / "pc_list").write_text("= ci-api30\n= ci-api34\n")
+                result = self.run_script(FAKE_PC_FAIL_START=fail_start, **self.use_windows_pc())
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                self.assertIn("The Windows PC could not provide 1 emulator(s), so this host starts them.",
+                              result.stdout.decode())
+                self.assertEqual((self.state / "pc_calls").read_text().splitlines(), expected)
+                self.assertEqual(len(self.lines("started")), 1)
+                self.assertEqual(self.leftovers(), [])
 
     def test_this_host_starts_the_emulators_the_pc_could_not_start(self):
         for fail_start, on_pc, on_host in (("1", 0, 2), ("2", 1, 1)):

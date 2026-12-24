@@ -62,17 +62,21 @@ flutterRelease(
   - Authorized physical devices on the agent are used first. A phone that is asleep or shows its lock screen
     cannot run the tests and is skipped; the job never wakes, unlocks or reconfigures a phone. To use a phone, keep
     it unlocked with **Stay awake** on.
-  - When fewer are usable, including when none is attached, the job makes up the difference with Android 34 AOSP
-    Pixel 2 emulators for this build. They run on the owner's Windows PC through `win-emulator` (reached as
-    `127.0.0.1:<port>`; the owner's decision of 2026-12-07), one at a time: the job starts one, runs every test on
-    it, stops it and only then starts the next. Each is the PC's prepared CI emulator `ci-api34`, whose saved state
-    `win-emulator` loads read-only: it is booted in seconds and keeps nothing a build changed, so every start is
-    the same clean device. Where the PC has no prepared AVD, each is a disposable AVD (`<repo>-ci-<build>-<n>`),
-    which needs `system-images;android-34;default;x86_64` in the PC's SDK and is deleted afterwards.
-  - Emulators the PC cannot start run on the agent instead, all at once, which needs the same image, the emulator,
-    avdmanager and KVM there; without them the job fails, before any test when the PC provided none. Tests that
-    already ran on the PC are not run again. The log has a `CONNECTED_EMULATOR_HOST` line that says `windows-pc`
-    or `local-kvm`, or one of each.
+  - When fewer are usable, including when none is attached, the job makes up the difference with AOSP Pixel 2
+    emulators. They run on the owner's Windows PC through `win-emulator` (reached as `127.0.0.1:<port>`; the
+    owner's decision of 2026-12-07), one at a time: the job starts one, runs every test on it, stops it and only
+    then starts the next. They are the PC's prepared CI emulators in turn: `ci-api34` (Android 14) for the first
+    missing device and `ci-api30` (Android 11) for the second, so a project that needs two devices is tested on
+    two Android versions and also runs the code it has for older ones. Android 11 is the oldest choice that covers
+    haptics: the Android 10 and 8.0 emulators have no vibrator. `win-emulator` loads the saved states read-only:
+    they are booted in seconds and keep nothing a build changed, so every start is the same clean device. With
+    only one of them on the PC, that one is used for every missing device. With neither, each is a disposable
+    Android 14 AVD (`<repo>-ci-<build>-<n>`), which needs `system-images;android-34;default;x86_64` in the PC's
+    SDK and is deleted afterwards.
+  - Emulators the PC cannot start run on the agent instead, all at once and all with Android 14, which needs that
+    image, the emulator, avdmanager and KVM there; without them the job fails, before any test when the PC
+    provided none. Tests that already ran on the PC are not run again. The log has a `CONNECTED_EMULATOR_HOST`
+    line that says `windows-pc` or `local-kvm`, or one of each.
   - Physical devices are tested after the PC's emulators, together with any emulators on the agent. The JUnit
     results of each PC emulator are kept in a folder of their own (`pc-emulator-<n>`).
   - Emulators the job did not start are never used, including other `win-emulator` tunnels (`127.0.0.1:*`).
