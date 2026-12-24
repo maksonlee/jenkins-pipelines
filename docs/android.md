@@ -121,12 +121,13 @@ androidRelease(
 ```
 
 Parameters are `GIT_REF`, `PUBLISH_TO_PLAY` (default false), `PLAY_TRACK`, `PLAY_RELEASE_STATUS` and
-`PLAY_ROLLOUT_FRACTION` (only with `inProgress`). The stages run in this order:
+`PLAY_ROLLOUT_FRACTION` (only with `inProgress`). The rules it shares with `flutterRelease` (tracks, staged rollout,
+release notes, store listing, approvals) are in [play.md](play.md). The stages run in this order:
 
 1. **Resolve.** `GIT_REF` must be the branch or a full commit SHA contained in `origin/<branch>`. The checkout must be
    clean and must not contain any `forbiddenPaths`. This is checked before any signing material is read.
-2. **Release notes.** Every locale under `<module>/src/main/play/release-notes/` needs a non-empty `<track>.txt` or
-   `default.txt`.
+2. **Release notes.** `<module>/src/main/play/release-notes/` is checked with the shared rule
+   ([play.md](play.md#release-notes)) before anything is built.
 3. **Build.** `gradleRelease(':<module>:bundleRelease', extraArgs: verifyTasks)`. Signing comes from Vault
    `secret/jenkins/mobile/shared/upload-key` (`upload_jks_b64`, `store_password`, `key_password`, `key_alias`), the upload key all
    native apps share, through the `SIGNING_*` environment variables. An app registered in Play with its own key sets
@@ -227,41 +228,14 @@ independent declaration. The job validates and archives the CSV from `GIT_REF` a
 public HTTPS privacy page. With `PUBLISH_TO_PLAY=true` a separate approval identifies the package,
 commit and CSV SHA-256 before sending the declaration to the Google Play API.
 
-With `publishListingsWithRelease: true` the same edit also carries the store listing from that commit: for every
-language under `<module>/src/main/play/listings`, the title and descriptions when the three text files exist and
-the images under `graphics/`, and the app details in `contact-email.txt`, `contact-phone.txt`,
-`contact-website.txt` and `default-language.txt` when present. Images of a type are replaced as a set, except in the
-verified Internal draft mode.
+With `publishListingsWithRelease: true` the same edit also carries the store listing from that commit
+([play.md](play.md#store-listing)), except that the verified Internal draft mode keeps existing images. Such a
+project also offers `PLAY_TRACK=store-listing`, the store listing alone ([play.md](play.md#store-listing-alone)),
+unless it uses `verifyInternalDraft`, `verifyInternalUpdate` or `saveDefaultListing`, which keep their own `listing`
+and `default-listing` operations.
 
-`PLAY_RELEASE_STATUS=inProgress` is a staged rollout to the user fraction in `PLAY_ROLLOUT_FRACTION`, greater than 0
-and less than 1 (for example `0.05`), as in `flutterRelease`. The approval names the fraction, and the job refuses a
-fraction with any other status or with a metadata operation. Google Play decides which tracks accept a staged
-rollout. The job only uploads new releases: raise, halt or complete a rollout in the Play Console. The guarded
-Internal modes and the Default listing statuses do not accept `inProgress`.
-
-### Store listing alone
-
-A project with `publishListingsWithRelease: true` and none of `verifyInternalDraft`, `verifyInternalUpdate` and
-`saveDefaultListing` also offers `PLAY_TRACK=store-listing`: the store listing that its releases carry, from the
-selected commit, without a release. `flutterRelease` offers the same operation, and the `listing` mode of
-`android/veil-android/release` uses the same tool. The guarded modes keep their own `listing` and `default-listing`
-operations.
-
-1. **Plan.** The job builds and signs nothing and reads no signing material. `play_store_listing.py plan` reads
-   `<module>/src/main/play` and records the text of each language, the SHA-256 and content type of every image, in
-   file name order, and the app details, the same parts a release upload sends. It requires all three text files of
-   a language or none, a title of at most 30 characters, and PNG or JPEG images. Where a language holds them, it
-   requires exactly one icon (a 512 by 512 PNG), exactly one feature graphic (1024 by 500 when PNG), two to eight
-   phone screenshots and at most eight images of any other screenshot type. The plan is archived as
-   `.ci/play/store-listing-plan.json`.
-2. **Approve** (only with `PUBLISH_TO_PLAY`). The input names the package, the commit, the plan's languages, image
-   types and app details, and the plan's SHA-256.
-3. **Apply.** `play_store_listing.py apply` refuses files that no longer match the approved plan. In one edit it
-   writes only the text, image sets and app details that differ. Languages, image types and details that the
-   directory does not hold stay as Google Play has them. It checks that every track's releases are unchanged,
-   validates the edit and commits it with `changesInReviewBehavior=ERROR_IF_IN_REVIEW`. The commit sends the
-   changes for review and can also send other queued app changes. A fresh edit reads the result back. An edit that
-   would change nothing is discarded. A language that Play does not have yet needs its text before its images.
+`PLAY_RELEASE_STATUS=inProgress` is a staged rollout ([play.md](play.md#staged-rollout)). The guarded Internal modes
+and the Default listing statuses do not accept it.
 
 ## Projects
 

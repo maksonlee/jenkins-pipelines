@@ -136,7 +136,7 @@ class DraftListingTest(unittest.TestCase):
         self.assertEqual(committed['/listings/en-US/icon'], original['/listings/en-US/icon'])
         for locale, types in self.approved['images'].items():
             for name, expected in types.items():
-                actual = [publish.image_digest(row['sha256']) for row in committed[f'/listings/{locale}/{name}']['images']]
+                actual = [publish.play_api.sha256_hex(row['sha256']) for row in committed[f'/listings/{locale}/{name}']['images']]
                 self.assertEqual(actual, [image['sha256'] for image in expected])
         media = [(path, data, mime) for method, path, data, mime in self.play.calls if method == 'POST' and 'uploadType=media' in path]
         self.assertEqual(len(media), 5)
@@ -239,7 +239,7 @@ class DraftListingTest(unittest.TestCase):
         for locale, types in self.approved['images'].items():
             for image_type, assets in types.items():
                 images = self.play.committed[f'/listings/{locale}/{image_type}']['images']
-                self.assertEqual([publish.image_digest(image['sha256']) for image in images],
+                self.assertEqual([publish.play_api.sha256_hex(image['sha256']) for image in images],
                                  [asset['sha256'] for asset in assets])
 
     def test_draft_commit_does_not_create_a_missing_locale(self):

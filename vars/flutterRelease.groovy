@@ -8,7 +8,8 @@
 // PUBLISH_TO_PLAY and after a manual input naming the exact commit, version, SHA-256, track and status does it read
 // the Play service account, check that the versionCode is new and upload that same AAB, with the store listing when
 // the project sets publishListingsWithRelease. Such a project also offers PLAY_TRACK=store-listing, which builds
-// nothing and publishes that store listing alone, after its own approval. See docs/flutter.md.
+// nothing and publishes that store listing alone, after its own approval. The rules it shares with androidRelease are
+// in playRelease. See docs/flutter.md and docs/play.md.
 
 def call(Map cfg) {
     def config = flutterAndroid.config(cfg, 'flutterRelease')
@@ -33,7 +34,7 @@ def call(Map cfg) {
             choice(name: 'PLAY_TRACK', choices: config.tracks + config.metadataOperations,
                 description: config.metadataOperations ? 'Google Play API track ID, or store-listing for the store listing alone' :
                     'Google Play API track ID')
-            choice(name: 'PLAY_RELEASE_STATUS', choices: ['completed', 'draft', 'inProgress'],
+            choice(name: 'PLAY_RELEASE_STATUS', choices: config.releaseStatuses,
                 description: 'Google Play release status; inProgress is a staged rollout')
             string(name: 'PLAY_ROLLOUT_FRACTION', defaultValue: '', trim: true,
                 description: 'Only for inProgress: the user fraction, greater than 0 and less than 1, for example 0.05')
@@ -46,21 +47,13 @@ def call(Map cfg) {
                     stage('Resolve release') {
                         steps {
                             script {
-                                def gitRef = params.GIT_REF?.trim()
-                                if (!gitRef || (gitRef != config.branch && !(gitRef ==~ /^[0-9a-fA-F]{40}$/))) {
-                                    error "GIT_REF must be ${config.branch} or a full 40-character commit SHA"
+                                def gitRef = playRelease.gitRef(params.GIT_REF, config.branch)
+                                if (!(params.PLAY_TRACK in config.tracks + config.metadataOperations) ||
+                                    !(params.PLAY_RELEASE_STATUS in config.releaseStatuses)) {
+                                    error 'PLAY_TRACK or PLAY_RELEASE_STATUS is not offered for this project'
                                 }
-                                if (!(params.PLAY_TRACK in config.tracks + config.metadataOperations)) {
-                                    error 'PLAY_TRACK is not offered for this project'
-                                }
-                                def fraction = params.PLAY_ROLLOUT_FRACTION?.trim() ?: ''
-                                def stagedRollout = params.PLAY_TRACK in config.tracks && params.PLAY_RELEASE_STATUS == 'inProgress'
-                                if (stagedRollout && (!(fraction ==~ /^0?\.[0-9]+$/) || fraction.toBigDecimal() <= 0)) {
-                                    error 'PLAY_ROLLOUT_FRACTION must be greater than 0 and less than 1 for inProgress'
-                                }
-                                if (!stagedRollout && fraction) {
-                                    error 'PLAY_ROLLOUT_FRACTION is only used with PLAY_RELEASE_STATUS=inProgress on a track'
-                                }
+                                env.RELEASE_ROLLOUT_FRACTION = playRelease.rolloutFraction(track: params.PLAY_TRACK,
+                                    tracks: config.tracks, status: params.PLAY_RELEASE_STATUS, fraction: params.PLAY_ROLLOUT_FRACTION)
                                 env.GIT_REF = gitRef
                             }
                         }
@@ -187,12 +180,13 @@ def call(Map cfg) {
                 when { expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK in config.tracks } }
                 options { timeout(time: 60, unit: 'MINUTES') }
                 steps {
-                    input message: "Upload ${env.PLAY_PACKAGE_NAME} ${env.PLAY_VERSION_NAME} (${env.PLAY_VERSION_CODE}) " +
-                        "from ${env.RELEASE_COMMIT}, AAB SHA-256 ${env.RELEASE_AAB_SHA256}, to Google Play " +
-                        "${params.PLAY_TRACK} as ${params.PLAY_RELEASE_STATUS}" +
-                        (params.PLAY_RELEASE_STATUS == 'inProgress' ? " at ${params.PLAY_ROLLOUT_FRACTION?.trim()}" : '') +
-                        (config.publishListingsWithRelease ? ', together with the store listing from this commit' : '') +
-                        "? Release notes: ${env.PLAY_RELEASE_NOTES}"
+                    script {
+                        input message: "Upload ${env.PLAY_PACKAGE_NAME} ${env.PLAY_VERSION_NAME} (${env.PLAY_VERSION_CODE}) " +
+                            "from ${env.RELEASE_COMMIT}, AAB SHA-256 ${env.RELEASE_AAB_SHA256}, to " +
+                            playRelease.destination(params.PLAY_TRACK, params.PLAY_RELEASE_STATUS, env.RELEASE_ROLLOUT_FRACTION) +
+                            (config.publishListingsWithRelease ? ', together with the store listing from this commit' : '') +
+                            "? Release notes: ${env.PLAY_RELEASE_NOTES}"
+                    }
                 }
             }
 
@@ -206,7 +200,7 @@ def call(Map cfg) {
                         flutterAndroid.playPublish(
                             track: params.PLAY_TRACK,
                             releaseStatus: params.PLAY_RELEASE_STATUS,
-                            rolloutFraction: params.PLAY_ROLLOUT_FRACTION?.trim() ?: '',
+                            rolloutFraction: env.RELEASE_ROLLOUT_FRACTION ?: '',
                             expectedSha256: env.RELEASE_AAB_SHA256,
                             metadataRoot: config.publishListingsWithRelease ? env.PLAY_METADATA_ROOT : ''
                         )
@@ -218,12 +212,11 @@ def call(Map cfg) {
                 when { expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'store-listing' } }
                 options { timeout(time: 60, unit: 'MINUTES') }
                 steps {
-                    input message: "Replace the Google Play store listing of ${env.PLAY_PACKAGE_NAME} with the one in " +
-                        "${env.PLAY_METADATA_ROOT} from ${env.RELEASE_COMMIT} (${env.PLAY_LISTING_SUMMARY}), " +
-                        "listing plan SHA-256 ${env.PLAY_LISTING_PLAN_SHA256}? Only the parts that differ are written; " +
-                        'other languages, other image types and every track stay as they are. The commit sends the ' +
-                        'changes for review, stops if changes are already in review, and can also send other queued ' +
-                        'app changes for review.'
+                    script {
+                        input message: playRelease.storeListingApproval(packageName: env.PLAY_PACKAGE_NAME,
+                            metadataRoot: env.PLAY_METADATA_ROOT, commit: env.RELEASE_COMMIT,
+                            summary: env.PLAY_LISTING_SUMMARY, planSha256: env.PLAY_LISTING_PLAN_SHA256)
+                    }
                 }
             }
 

@@ -1,14 +1,18 @@
-"""Minimal Google Play Developer API client for the Flutter release job.
+"""Minimal Google Play Developer API client shared by the Play tools in this directory.
 
 It signs the service-account JWT with openssl and uses only the Python standard library, so it runs with the
-Jenkins agent's python3. The service-account JSON never leaves the file the job decodes for this call.
+Jenkins agent's python3. The service-account JSON never leaves the file the job decodes for this call. It also holds
+the edit lifecycle the tools share: open an edit, discard a temporary one, and commit one so that it stops when
+changes are already in review, reporting a refusal without echoing Google's response.
 """
 
 import base64
 import binascii
 import json
 import os
+import re
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -19,6 +23,11 @@ API_BASE = 'https://androidpublisher.googleapis.com/androidpublisher/v3/applicat
 UPLOAD_API_BASE = 'https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/'
 TOKEN_URL = 'https://oauth2.googleapis.com/token'
 SCOPE = 'https://www.googleapis.com/auth/androidpublisher'
+# Every commit of these tools stops instead of replacing changes that are already in review.
+REVIEW_PARAMETER = 'changesInReviewBehavior=ERROR_IF_IN_REVIEW'
+SUBMIT_QUERY = '?' + REVIEW_PARAMETER
+DECLARATIONS = r'legal consent|terms of service|privacy policy|data safety|data privacy|content rating|app content'
+MISSING_DECLARATION = r'complete|accept|provide|submit|missing|required'
 
 
 def b64url(data: bytes) -> str:
@@ -118,3 +127,56 @@ def quote(value: str) -> str:
 def load_service(path: str) -> dict:
     with open(path, 'r', encoding='utf-8') as file:
         return json.load(file)
+
+
+def open_edit(token: str, base: str) -> str:
+    """Open an edit of the app at base and return its path, /edits/<id>."""
+    edit = request_json('POST', base + '/edits', token=token)
+    return '/edits/' + quote(edit['id'])
+
+
+def discard_edit(token: str, edit_url: str, label: str) -> bool:
+    """Delete a temporary edit and return whether Play confirmed it. While another error is on its way out, a failed
+    delete is only reported."""
+    failed = sys.exc_info()[0] is not None
+    try:
+        request_json('DELETE', edit_url, token=token)
+    except (Exception, SystemExit):
+        if not failed:
+            raise
+        print(f'{label} temporary edit cleanup was not confirmed.', file=sys.stderr)
+        return False
+    return True
+
+
+def safe_api_error(error: BaseException) -> str:
+    """The HTTP status and a known reason of a Play API failure, without Google's response text."""
+    header, _, response = str(error).partition('\n')
+    match = re.search(r'failed: HTTP ([0-9]{3})$', header)
+    status = f'HTTP {match[1]}' if match else 'HTTP status unavailable'
+    detail = response.lower()
+    if 'changes_already_in_review' in detail or 'changes are already in review' in detail:
+        reason = 'changes_already_in_review'
+    elif ('cannot be sent for review automatically' in detail
+            or re.search(r'changesnotsentforreview.{0,40}\bto true\b', detail)):
+        reason = 'review_must_be_sent_from_console'
+    elif ('sent for review automatically' in detail
+            or ('changesnotsentforreview' in detail
+                and any(phrase in detail for phrase in ('must not', 'cannot', 'can only be set')))):
+        reason = 'save_without_review_not_allowed'
+    elif re.search(rf'\b(?:{MISSING_DECLARATION})\b.{{0,100}}\b(?:{DECLARATIONS})\b'
+                   rf'|\b(?:{DECLARATIONS})\b.{{0,100}}\b(?:{MISSING_DECLARATION})\b', detail):
+        reason = 'legal_declaration_required'
+    else:
+        reason = 'unknown'
+    return f'{status}, reason={reason}.'
+
+
+def commit_edit(token: str, edit_url: str, query: str, label: str) -> None:
+    """Commit an edit with query, which must hold REVIEW_PARAMETER; a refusal names only the status and reason."""
+    if REVIEW_PARAMETER not in query:
+        raise SystemExit(f'{label}: a commit must stop when changes are already in review')
+    try:
+        request_json('POST', edit_url + ':commit' + query, token=token)
+    except (OSError, ValueError, SystemExit) as error:
+        raise SystemExit(f'{label} unconfirmed: {safe_api_error(error)}') from None

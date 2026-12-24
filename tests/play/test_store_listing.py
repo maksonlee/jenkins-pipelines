@@ -266,7 +266,7 @@ class StoreListingTest(unittest.TestCase):
 
     def test_an_unconfirmed_upload_stops_without_commit(self):
         self.play.bad_upload_hash = True
-        with self.assertRaisesRegex(SystemExit, 'did not confirm the SHA-256'):
+        with self.assertRaisesRegex(SystemExit, 'returned a different SHA-256'):
             self.run_listing()
         self.assertEqual(self.play.commits(), [])
         self.assertIsNone(self.play.edit)

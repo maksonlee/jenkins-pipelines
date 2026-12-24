@@ -19,6 +19,10 @@ Environment:
 
 One edit uploads the bundle, syncs listing text, graphics and app details, sets the track release and is
 committed. Flutter, native Android and veil-android releases all upload through this tool.
+
+It also holds the store listing rules that the listing tools (play_store_listing.py, play_default_listing.py and
+play_draft_listing.py) share: the directory layout and text limits, the support contact formats, the approved plan
+and its SHA-256, and how a listing's text and approved images are written to an edit.
 """
 
 import hashlib
@@ -46,12 +50,74 @@ IMAGE_TYPES = {
 }
 DETAIL_FILES = (('contact-email.txt', 'contactEmail'), ('contact-phone.txt', 'contactPhone'),
                 ('contact-website.txt', 'contactWebsite'), ('default-language.txt', 'defaultLanguage'))
-LISTING_LIMITS = (('title', 50), ('short description', 80), ('full description', 4000))
-DRAFT_COMMIT_QUERY = 'changesInReviewBehavior=ERROR_IF_IN_REVIEW'
+LISTING_LIMITS = (('title', 30), ('short description', 80), ('full description', 4000))
+EMAIL = re.compile(r'[^\s@]+@[^\s@]+\.[^\s@]+')
+HTTPS_URL = re.compile(r'https://[^\s/]+(?:/\S*)?')
+PACKAGE = re.compile(r'[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+')
+SHA256 = re.compile(r'[a-f0-9]{64}')
+PNG_HEADER = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'
+
+
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def inside(root: pathlib.Path, path: pathlib.Path) -> pathlib.Path:
+    """Refuse a path, such as a symbolic link, that leads out of the approved metadata directory."""
+    if not path.resolve().is_relative_to(root):
+        raise SystemExit(f'Play metadata leaves the approved source directory: {path.name}')
+    return path
+
+
+def plan_json(plan: dict) -> bytes:
+    """The bytes of a listing plan, whose SHA-256 the approval names."""
+    return (json.dumps(plan, ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode('utf-8')
+
+
+def approved_plan(prepared: bytes, approved_digest: str) -> dict:
+    """The plan of the files as they are now; it must be the one whose SHA-256 was approved."""
+    if digest(prepared) != approved_digest:
+        raise SystemExit('Play listing files differ from the approved plan')
+    return json.loads(prepared)
+
+
+def listing_rows(token: str, edit_url: str) -> dict:
+    """The listings of an edit by language."""
+    rows = play_api.request_json('GET', edit_url + '/listings', token=token).get('listings', [])
+    listings = {row['language']: row for row in rows}
+    if len(listings) != len(rows):
+        raise SystemExit('Google Play returned more than one listing for a language')
+    return listings
+
+
+def write_listing_text(token: str, url: str, language: str, current, listing: dict) -> tuple[dict, list]:
+    """Add the listing of a language Play lacks, or patch only the fields that differ.
+
+    Returns the listing Play should now hold and the names of the fields written."""
+    if current is None:
+        row = {'language': language, **listing}
+        play_api.request_json('PUT', url, token=token, data=row)
+        return row, sorted(listing)
+    patch = {key: value for key, value in listing.items() if current.get(key) != value}
+    if patch:
+        play_api.request_json('PATCH', url, token=token, data=patch)
+    return {**current, **patch}, sorted(patch)
+
+
+def upload_approved_image(token: str, url: str, root: pathlib.Path, asset: dict, content_type: str = 'image/png') -> None:
+    """Upload one image of an approved plan to url; the file and Play's SHA-256 must both match the plan."""
+    data = inside(root, root / asset['file']).read_bytes()
+    if digest(data) != asset['sha256']:
+        raise SystemExit(f'Image changed after approval: {asset["file"]}')
+    uploaded = play_api.request_json('POST', url + '?uploadType=media', token=token, data=data,
+                                     content_type=content_type)
+    returned = uploaded.get('image', {}).get('sha256')
+    if not returned or play_api.sha256_hex(returned) != asset['sha256']:
+        raise SystemExit(f'Play returned a different SHA-256 for {asset["file"]}')
 
 
 def verify_bundle(bundle: bytes, package_name: str, environ=os.environ, source_commit=None) -> None:
-    sha256 = hashlib.sha256(bundle).hexdigest()
+    sha256 = digest(bundle)
     expected = environ.get('EXPECTED_AAB_SHA256', '').strip()
     if expected and expected != sha256:
         raise SystemExit('Release AAB no longer matches the SHA-256 approved for upload')
@@ -236,12 +302,12 @@ def sync_app_details(token: str, package_name: str, edit_id: str, metadata_root:
 
 
 def image_hashes(images):
-    return [hashlib.sha256(image.read_bytes()).hexdigest() for image in images]
+    return [digest(image.read_bytes()) for image in images]
 
 
 def listing_image_hashes(token: str, url: str) -> list:
     images = play_api.request_json('GET', url, token=token).get('images', [])
-    return [play_api.sha256_hex(image.get('sha256', '')) for image in images]
+    return [play_api.sha256_hex(image.get('sha256') or '') for image in images]
 
 
 def verify_listing_assets(token: str, edit_url: str, metadata_root: str, details: dict, *, before_screenshot_update=False) -> None:
@@ -309,7 +375,7 @@ def other_track_snapshot(token: str, edit_url: str) -> tuple:
         if track.get('track') == 'internal' or not track.get('releases'):
             continue
         normalized = {**track, 'releases': sorted(canonical_release(release) for release in track['releases'])}
-        snapshots.append(hashlib.sha256(json.dumps(normalized, sort_keys=True).encode('utf-8')).hexdigest())
+        snapshots.append(digest(json.dumps(normalized, sort_keys=True).encode('utf-8')))
     return tuple(sorted(snapshots))
 
 
@@ -338,8 +404,7 @@ def verify_listing_text(token: str, edit_url: str, listings: dict) -> None:
 
 
 def listing_text_sha256(listings: dict) -> str:
-    encoded = json.dumps(listings, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-    return hashlib.sha256(encoded).hexdigest()
+    return digest(json.dumps(listings, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
 
 
 def plan_description_update(token: str, edit_url: str, approved: dict, previous_listing_sha: str) -> tuple[dict, dict]:
@@ -436,13 +501,6 @@ def update_listings(metadata_root: str, notes: list) -> dict:
     return listings
 
 
-def discard_upload_edit(token: str, edit_url: str) -> None:
-    try:
-        play_api.request_json('DELETE', edit_url, token=token)
-    except (Exception, SystemExit):
-        print('Unable to discard the temporary upload edit.', file=sys.stderr)
-
-
 def main(argv, environ=os.environ) -> None:
     service_json, aab_path, package_name, track, status, rollout_fraction, notes_path = argv
     bundle = pathlib.Path(aab_path).read_bytes()
@@ -471,7 +529,7 @@ def main(argv, environ=os.environ) -> None:
     other_tracks = None
     description_patches = {}
     try:
-        sha256 = hashlib.sha256(bundle).hexdigest() if guarded else ''
+        sha256 = digest(bundle) if guarded else ''
         reuse_bundle = verify_draft and has_existing_bundle(token, edit_url, environ['PLAY_VERSION_CODE'], sha256)
         if predecessor:
             previous_version, previous_sha = predecessor
@@ -515,16 +573,16 @@ def main(argv, environ=os.environ) -> None:
             verify_other_tracks(token, edit_url, other_tracks, 'before commit')
     except (Exception, SystemExit):
         if guarded:
-            discard_upload_edit(token, edit_url)
+            play_api.discard_edit(token, edit_url, 'Play upload')
         raise
     commit_url = edit_url + ':commit'
     if guarded:
-        commit_url += '?' + DRAFT_COMMIT_QUERY
+        commit_url += play_api.SUBMIT_QUERY
     try:
         play_api.request_json('POST', commit_url, token=token)
     except (Exception, SystemExit):
         if predecessor:
-            discard_upload_edit(token, edit_url)
+            play_api.discard_edit(token, edit_url, 'Play upload')
         raise
     print(f'Committed Google Play {track} release as {status}.')
     if guarded:

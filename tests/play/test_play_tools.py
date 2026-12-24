@@ -356,9 +356,10 @@ class PlayToolsTest(unittest.TestCase):
         ])
         self.assertEqual([call[2] for call in self.fake.calls[5:7]], [b"png", b"jpg"])
 
-        (listing / "title.txt").write_text("T" * 51, encoding="utf-8")
+        # Google Play titles hold at most 30 characters; every listing tool refuses a longer one before writing.
+        (listing / "title.txt").write_text("T" * 31, encoding="utf-8")
         self.fake.calls.clear()
-        with self.assertRaisesRegex(SystemExit, "exceeds 50"):
+        with self.assertRaisesRegex(SystemExit, "exceeds 30 characters"):
             self.run_upload(metadata_root=str(root))
         self.assertNotIn(("POST", "APP/edits/edit-1:commit"), self.methods())
 
@@ -408,22 +409,37 @@ class PlayToolsTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "Unexpected track"):
             release_notes.collect(notes, "../alpha")
 
+    def test_release_notes_use_play_language_codes_and_log_the_file_of_each(self):
+        notes = self.dir / "release-notes"
+        for language in ("en-US", "es-419", "fil"):
+            (notes / language).mkdir(parents=True)
+            (notes / language / "default.txt").write_text(f"Notes {language}", encoding="utf-8")
+        (notes / "fil/beta.txt").write_text("Beta", encoding="utf-8")
+        log = io.StringIO()
+        self.assertEqual(release_notes.collect(notes, "beta", log=log),
+                         {"en-US": "Notes en-US", "es-419": "Notes es-419", "fil": "Beta"})
+        self.assertEqual(log.getvalue().splitlines(), ["en-US: default.txt", "es-419: default.txt", "fil: beta.txt"])
+        (notes / "zh-Hant").mkdir()
+        with self.assertRaisesRegex(SystemExit, "Not a Google Play language: zh-Hant"):
+            release_notes.collect(notes, "beta")
+        # The store listing tool takes its language codes from the same rule.
+        self.assertIs(importlib.import_module("play_store_listing").LANGUAGE, release_notes.LANGUAGE)
+
 
 class FlutterStepContractTest(unittest.TestCase):
     STEPS = {name: (ROOT / f"vars/{name}.groovy").read_text(encoding="utf-8")
-             for name in ("androidRelease", "flutterAndroid", "flutterCi", "flutterRelease", "playUpload")}
+             for name in ("androidRelease", "flutterAndroid", "flutterCi", "flutterRelease", "playUpload", "playRelease")}
 
     def test_scripts_exist_and_parse(self):
         upload = self.STEPS["playUpload"]
-        written = ''.join(re.findall(r"\['play_api\.py'[^]]*\]\.each \{ name ->", upload))
-        self.assertIn('libraryResource("play/${name}")', upload)
-        native = self.STEPS["androidRelease"]
-        start = native.index("stage('Verify Play listing metadata')")
-        end = native.index("stage('Verify Play Data safety declaration')", start)
-        prepared = native[start:end]
-        self.assertIn('libraryResource("play/${name}")', native)
-        for folder, directory, always in (("flutter", FLUTTER, set()),
-                                          ("play", TOOLS, set(re.findall(r"'([a-z_]+\.py)'", written + prepared)))):
+        loader = upload[upload.index("def loadTools()"):upload.index("def prepareDataSafety(")]
+        self.assertIn('libraryResource("play/${name}")', loader)
+        # Every Play operation writes all the Python tools, since the listing tools import shared rules.
+        written = set(re.findall(r"'([a-z_]+\.py)'", loader))
+        self.assertEqual(written, {p.name for p in TOOLS.glob("*.py")})
+        for name in ("androidRelease", "flutterRelease", "flutterAndroid"):
+            self.assertNotIn('libraryResource("play/', self.STEPS[name], name)
+        for folder, directory, always in (("flutter", FLUTTER, set()), ("play", TOOLS, written)):
             loaded = set(always)
             for text in self.STEPS.values():
                 loaded |= set(re.findall(r"libraryResource\(['\"]%s/([^'\"$]+)['\"]\)" % folder, text))
@@ -451,7 +467,7 @@ class FlutterStepContractTest(unittest.TestCase):
         self.assertNotIn("PLAY_REQUIRE_PRODUCTION_APPROVAL", release)
         # A job's first build exports no parameter environment variables, so the upload gets them as arguments.
         for argument in ("track: params.PLAY_TRACK", "releaseStatus: params.PLAY_RELEASE_STATUS",
-                         "rolloutFraction: params.PLAY_ROLLOUT_FRACTION", "expectedSha256: env.RELEASE_AAB_SHA256"):
+                         "rolloutFraction: env.RELEASE_ROLLOUT_FRACTION", "expectedSha256: env.RELEASE_AAB_SHA256"):
             self.assertIn(argument, release)
         self.assertNotIn("githubPush", release)
 
@@ -476,7 +492,7 @@ class FlutterStepContractTest(unittest.TestCase):
         helper = self.STEPS["flutterAndroid"]
         self.assertIn("config.metadataOperations = config.publishListingsWithRelease ? ['store-listing'] : []", helper)
         self.assertIn("choice(name: 'PLAY_TRACK', choices: config.tracks + config.metadataOperations,", release)
-        self.assertIn("if (!(params.PLAY_TRACK in config.tracks + config.metadataOperations)) {", release)
+        self.assertIn("if (!(params.PLAY_TRACK in config.tracks + config.metadataOperations) ||", release)
         for stage in ("Fetch image", "Backend and metadata tests", "Prepare release signing", "Build",
                       "Connected Android tests", "Release artifact checks", "Archive and upload to Artifactory"):
             start = release.index(f"stage('{stage}')")
@@ -492,8 +508,9 @@ class FlutterStepContractTest(unittest.TestCase):
         self.assertIn("playUpload.planStoreListing(metadataRoot: env.PLAY_METADATA_ROOT)", release[plan:plan + 600])
         approval = release[approve:update]
         self.assertNotIn("agent {", approval)
-        for named in ("${env.PLAY_PACKAGE_NAME}", "${env.RELEASE_COMMIT}", "${env.PLAY_LISTING_SUMMARY}",
-                      "${env.PLAY_LISTING_PLAN_SHA256}", "input message:"):
+        for named in ("input message: playRelease.storeListingApproval(", "packageName: env.PLAY_PACKAGE_NAME",
+                      "commit: env.RELEASE_COMMIT", "summary: env.PLAY_LISTING_SUMMARY",
+                      "planSha256: env.PLAY_LISTING_PLAN_SHA256"):
             self.assertIn(named, approval)
         applying = release[update:]
         self.assertIn("params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'store-listing'", applying)

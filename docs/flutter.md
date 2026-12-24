@@ -99,12 +99,13 @@ It uses no release signing and no Google Play access.
 Parameters are `GIT_REF` (the branch or a full SHA contained in it), `PUBLISH_TO_PLAY` (default false), `PLAY_TRACK`
 (`internal`, `alpha`, `beta`, `production`, and `store-listing` with `publishListingsWithRelease: true`),
 `PLAY_RELEASE_STATUS` (`completed`, `draft`, `inProgress`) and `PLAY_ROLLOUT_FRACTION` (only with `inProgress` on a
-track, between 0 and 1).
+track, between 0 and 1). The rules it shares with `androidRelease` (tracks, staged rollout, release notes, store
+listing, approvals) are in [play.md](play.md).
 
 1. **Resolve.** Checks the commit is in `origin/<branch>`.
-2. **Release notes.** Loads them for every language from `android/app/src/main/play/release-notes/<language>/<track>.txt`,
-   or else `default.txt`. Each is at most 500 characters, and at least one language is required. A project with
-   `publishListingsWithRelease: true` must also have `android/app/src/main/play/listings`.
+2. **Release notes.** Collects them from `android/app/src/main/play/release-notes` with the shared rule
+   ([play.md](play.md#release-notes)). A project with `publishListingsWithRelease: true` must also have
+   `android/app/src/main/play/listings`.
 3. **Build.** Runs the quality gates, prepares `android/key.properties` from Vault
    `secret/jenkins/mobile/app/<applicationId>` (`upload_jks_b64`, `store_password`, `key_password`, `key_alias`),
    and builds the **release** AAB.
@@ -120,20 +121,10 @@ track, between 0 and 1).
    - in one Play edit, uploads that AAB, sends the store listing in `android/app/src/main/play/listings` when the
      project sets `publishListingsWithRelease: true`, sets the track release with the notes, and commits.
 
-**Listing sync.** A project opts in with `publishListingsWithRelease: true`; without it a release sends no listing.
-Text comes from `listings/<language>/{title,short-description,full-description}.txt` (50/80/4000
-characters). Graphics come from `listings/<language>/graphics/{icon,feature-graphic,phone-screenshots,seven-inch-screenshots,ten-inch-screenshots}/`.
-A graphics directory replaces that image type with its PNG/JPEG files. The app details come from
-`contact-email.txt`, `contact-phone.txt`, `contact-website.txt` and `default-language.txt` beside `listings/`, when
-present.
-
-**Store listing alone.** With `publishListingsWithRelease: true`, `PLAY_TRACK=store-listing` publishes that store
-listing from the selected commit without a release, as the native `store-listing` operation does (see
-[android.md](android.md#store-listing-alone)). The job checks out the commit and resolves the package. It skips
-the quality gates, signing, the build and Artifactory. It records and archives the plan from
-`play_store_listing.py plan`, which also requires a title of at most 30 characters. With `PUBLISH_TO_PLAY`, after an
-approval that names the package, commit, the plan's languages and parts and its SHA-256, it writes only what
-differs in one reviewed edit and reads the result back.
+**Store listing.** A project opts in with `publishListingsWithRelease: true`; without it a release sends no listing.
+The layout and what a release sends are in [play.md](play.md#store-listing). Such a project also offers
+`PLAY_TRACK=store-listing`, the store listing alone ([play.md](play.md#store-listing-alone)): the job checks out the
+commit and resolves the package, and skips the quality gates, signing, the build and Artifactory.
 
 **First Play setup is manual:**
 

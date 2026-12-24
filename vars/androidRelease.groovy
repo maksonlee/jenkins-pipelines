@@ -11,8 +11,8 @@
 // AAB with the shared Play tools in resources/play (one edit: bundle, release notes and, when the project opts in,
 // its store listing). inProgress with PLAY_ROLLOUT_FRACTION is a staged rollout. A project that publishes its store
 // listing with releases, outside the guarded Internal modes, also offers PLAY_TRACK=store-listing: that store
-// listing alone, from the selected commit, in its own reviewed edit. Gradle Play Publisher is not used. See
-// docs/android.md.
+// listing alone, from the selected commit, in its own reviewed edit. The rules it shares with flutterRelease are in
+// playRelease. Gradle Play Publisher is not used. See docs/android.md and docs/play.md.
 
 def call(Map cfg) {
     def config = androidReleaseConfig(cfg)
@@ -56,10 +56,7 @@ def call(Map cfg) {
                     stage('Resolve release') {
                         steps {
                             script {
-                                def gitRef = params.GIT_REF?.trim()
-                                if (!gitRef || (gitRef != config.branch && !(gitRef ==~ /^[0-9a-fA-F]{40}$/))) {
-                                    error "GIT_REF must be ${config.branch} or a full 40-character commit SHA"
-                                }
+                                def gitRef = playRelease.gitRef(params.GIT_REF, config.branch)
                                 if (params.PLAY_TRACK == 'default-listing' && !(gitRef ==~ /^[0-9a-fA-F]{40}$/)) {
                                     error 'GIT_REF must be a full commit SHA for a default store listing save'
                                 }
@@ -71,14 +68,8 @@ def call(Map cfg) {
                                     params.PLAY_RELEASE_STATUS != 'completed') {
                                     error 'A verified Internal update requires PLAY_RELEASE_STATUS=completed'
                                 }
-                                def fraction = params.PLAY_ROLLOUT_FRACTION?.trim() ?: ''
-                                def stagedRollout = params.PLAY_TRACK in config.tracks && params.PLAY_RELEASE_STATUS == 'inProgress'
-                                if (stagedRollout && (!(fraction ==~ /^0?\.[0-9]+$/) || fraction.toBigDecimal() <= 0)) {
-                                    error 'PLAY_ROLLOUT_FRACTION must be greater than 0 and less than 1 for inProgress'
-                                }
-                                if (!stagedRollout && fraction) {
-                                    error 'PLAY_ROLLOUT_FRACTION is only used with PLAY_RELEASE_STATUS=inProgress on a track'
-                                }
+                                env.RELEASE_ROLLOUT_FRACTION = playRelease.rolloutFraction(track: params.PLAY_TRACK,
+                                    tracks: config.tracks, status: params.PLAY_RELEASE_STATUS, fraction: params.PLAY_ROLLOUT_FRACTION)
                                 env.GIT_REF = gitRef
                             }
                         }
@@ -104,11 +95,10 @@ def call(Map cfg) {
                                     env.RELEASE_COMMIT = sh(returnStdout: true,
                                         script: libraryResource('android/release/resolve-commit.sh')).trim()
                                 }
-                                // Pass parameters explicitly: a job's first build has no parameter environment variables.
+                                // The notes are checked before the build; the upload collects them again with the same tool.
                                 if (params.PLAY_TRACK in config.tracks) {
-                                    withEnv(["RELEASE_NOTES_DIR=${config.module}/src/main/play/release-notes", "PLAY_TRACK=${params.PLAY_TRACK}"]) {
-                                        sh libraryResource('android/release/check-release-notes.sh')
-                                    }
+                                    playRelease.releaseNotes("${config.module}/src/main/play/release-notes", params.PLAY_TRACK,
+                                        '/dev/null')
                                 }
                                 currentBuild.description = "${config.repo} ${env.RELEASE_COMMIT.take(12)}"
                             }
@@ -159,25 +149,12 @@ def call(Map cfg) {
                         when { expression { params.PLAY_TRACK in ['listing', 'default-listing'] } }
                         steps {
                             script {
-                                def listingTool = params.PLAY_TRACK == 'default-listing' ?
-                                    'play_default_listing.py' : 'play_draft_listing.py'
-                                def playTools = ['play_api.py', 'play_upload.py', 'play_draft_listing.py', listingTool].unique()
-                                playTools.each { name ->
-                                    writeFile file: ".ci/play/${name}", text: libraryResource("play/${name}")
-                                }
-                                env.PLAY_LISTING_PLAN_SHA256 = withEnv([
-                                    "PLAY_METADATA_ROOT=${config.module}/src/main/play",
-                                    "PLAY_LISTING_TOOL=.ci/play/${listingTool}"
-                                ]) {
-                                    sh(returnStdout: true, script: '''#!/bin/bash
-set -euo pipefail
-python3 "$PLAY_LISTING_TOOL" plan "$PLAY_METADATA_ROOT" > .ci/play/listing-plan.json
-sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
-''').trim()
-                                }
+                                env.PLAY_LISTING_PLAN_SHA256 = playUpload.planListing(
+                                    tool: params.PLAY_TRACK == 'default-listing' ? 'play_default_listing.py' : 'play_draft_listing.py',
+                                    metadataRoot: "${config.module}/src/main/play", plan: '.ci/play/listing-plan.json')
                             }
                             archiveArtifacts artifacts: '.ci/play/listing-plan.json', fingerprint: true
-                            stash name: 'android-draft-listing', includes: "${config.module}/src/main/play/**,.ci/play/**"
+                            stash name: 'android-draft-listing', includes: "${config.module}/src/main/play/**"
                         }
                     }
 
@@ -217,9 +194,8 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                         def approval = "Upload ${config.packageName} ${env.RELEASE_VERSION_NAME} (${env.RELEASE_VERSION_CODE}) " +
                             "from ${env.RELEASE_COMMIT}, AAB SHA-256 ${env.RELEASE_AAB_SHA256}, signed by certificate " +
                             "SHA-256 ${env.RELEASE_SIGNER_SHA256}" +
-                            (config.verifyUploadCertificate ? ' (matches Vault certificate_sha256)' : '') + ', to Google Play ' +
-                            "${params.PLAY_TRACK} as ${params.PLAY_RELEASE_STATUS}" +
-                            (params.PLAY_RELEASE_STATUS == 'inProgress' ? " at ${params.PLAY_ROLLOUT_FRACTION?.trim()}" : '') +
+                            (config.verifyUploadCertificate ? ' (matches Vault certificate_sha256)' : '') + ', to ' +
+                            playRelease.destination(params.PLAY_TRACK, params.PLAY_RELEASE_STATUS, env.RELEASE_ROLLOUT_FRACTION) +
                             (config.updateInternalDescriptions ? ', with the en-US and zh-TW short and full descriptions and phone screenshots from this commit?' :
                                 config.verifyInternalUpdate ? ', with the phone screenshots from this commit?' :
                                 config.publishListingsWithRelease ? ', together with the store listing from this commit?' : '?') +
@@ -289,7 +265,7 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                             versionCode: env.RELEASE_VERSION_CODE,
                             track: params.PLAY_TRACK,
                             releaseStatus: params.PLAY_RELEASE_STATUS,
-                            rolloutFraction: params.PLAY_ROLLOUT_FRACTION?.trim() ?: '',
+                            rolloutFraction: env.RELEASE_ROLLOUT_FRACTION ?: '',
                             expectedSha256: env.RELEASE_AAB_SHA256,
                             releaseNotesDir: "${playRoot}/release-notes",
                             metadataRoot: config.publishListingsWithRelease ? playRoot : '',
@@ -406,12 +382,11 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                 when { expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'store-listing' } }
                 options { timeout(time: config.approvalTimeoutMinutes, unit: 'MINUTES') }
                 steps {
-                    input message: "Replace the Google Play store listing of ${config.packageName} with the one in " +
-                        "${config.module}/src/main/play from ${env.RELEASE_COMMIT} (${env.PLAY_LISTING_SUMMARY}), " +
-                        "listing plan SHA-256 ${env.PLAY_LISTING_PLAN_SHA256}? Only the parts that differ are written; " +
-                        'other languages, other image types and every track stay as they are. The commit sends the ' +
-                        'changes for review, stops if changes are already in review, and can also send other queued ' +
-                        'app changes for review.'
+                    script {
+                        input message: playRelease.storeListingApproval(packageName: config.packageName,
+                            metadataRoot: "${config.module}/src/main/play", commit: env.RELEASE_COMMIT,
+                            summary: env.PLAY_LISTING_SUMMARY, planSha256: env.PLAY_LISTING_PLAN_SHA256)
+                    }
                 }
             }
 
@@ -479,7 +454,7 @@ def androidReleaseConfig(Map cfg) {
         verifyTasks              : (cfg.verifyTasks ?: [":${module}:testDebugUnitTest", ":${module}:lintDebug"]) as List,
         kotlinInProcess          : cfg.kotlinInProcess == true,
         tracks                   : (cfg.tracks ?: ['internal', 'alpha', 'production']) as List,
-        releaseStatuses          : (cfg.releaseStatuses ?: ['completed', 'draft', 'inProgress']) as List,
+        releaseStatuses          : (cfg.releaseStatuses ?: playRelease.allowedStatuses()) as List,
         publishListingsWithRelease: cfg.publishListingsWithRelease == true,
         verifyInternalDraft      : cfg.verifyInternalDraft == true,
         verifyInitialListing     : cfg.verifyInitialListing == true,
@@ -532,21 +507,13 @@ def androidReleaseConfig(Map cfg) {
             error "androidRelease: invalid verification task '${task}'"
         }
     }
-    config.tracks.each { track ->
-        if (!(track in ['internal', 'alpha', 'beta', 'production'])) {
-            error "androidRelease: unsupported track '${track}'"
-        }
-    }
+    playRelease.checkTracks('androidRelease', config.tracks)
+    playRelease.checkStatuses('androidRelease', config.releaseStatuses)
     if (config.defaultListingStatuses && !config.saveDefaultListing) {
         error 'androidRelease: defaultListingStatuses requires saveDefaultListing'
     }
     if (config.replaceDefaultListingGraphics && !config.saveDefaultListing) {
         error 'androidRelease: replaceDefaultListingGraphics requires saveDefaultListing'
-    }
-    config.releaseStatuses.each { status ->
-        if (!(status in ['completed', 'draft', 'inProgress'])) {
-            error "androidRelease: unsupported release status '${status}'"
-        }
     }
     config.defaultListingStatuses.each { status ->
         if (!(status in ['completed', 'draft'])) {

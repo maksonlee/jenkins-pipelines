@@ -15,10 +15,12 @@ BASH = os.environ.get("BASH", "bash")
 STEP = (ROOT / "vars/androidRelease.groovy").read_text(encoding="utf-8")
 BUNDLE = (ROOT / "vars/androidBundle.groovy").read_text(encoding="utf-8")
 UPLOAD = (ROOT / "vars/playUpload.groovy").read_text(encoding="utf-8")
+RELEASE = (ROOT / "vars/playRelease.groovy").read_text(encoding="utf-8")
+FLUTTER_RELEASE = (ROOT / "vars/flutterRelease.groovy").read_text(encoding="utf-8")
 SCRIPTS = ROOT / "resources/android/release"
-RESOLVE, NOTES, VERIFY, STAGE = (
+RESOLVE, VERIFY, STAGE = (
     (SCRIPTS / name).read_text(encoding="utf-8")
-    for name in ("resolve-commit.sh", "check-release-notes.sh", "verify-aab.sh", "stage-verified-aab.sh")
+    for name in ("resolve-commit.sh", "verify-aab.sh", "stage-verified-aab.sh")
 )
 SIGNER = "AB" * 32
 
@@ -49,7 +51,7 @@ class AndroidReleaseContractTest(unittest.TestCase):
         ).stdout.strip()
 
     def test_bash_syntax_and_step_loads_every_script(self):
-        for script in (RESOLVE, NOTES, VERIFY, STAGE):
+        for script in (RESOLVE, VERIFY, STAGE):
             result = subprocess.run([BASH, "-n"], input=script.encode(), capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr.decode())
         # Every script is loaded by a library step or, by name, by a release Jenkinsfile.
@@ -67,7 +69,8 @@ class AndroidReleaseContractTest(unittest.TestCase):
 
     def test_parameters_reach_scripts_explicitly(self):
         # A job's first build exports no parameter environment variables, so scripts get them through withEnv.
-        self.assertIn('"PLAY_TRACK=${params.PLAY_TRACK}"', STEP)
+        self.assertIn('playRelease.releaseNotes("${config.module}/src/main/play/release-notes", params.PLAY_TRACK,', STEP)
+        self.assertIn('"PLAY_TRACK=${track}"', RELEASE)
         for argument in ("track: params.PLAY_TRACK", "releaseStatus: params.PLAY_RELEASE_STATUS",
                          "expectedSha256: env.RELEASE_AAB_SHA256"):
             self.assertIn(argument, STEP)
@@ -111,7 +114,7 @@ class AndroidReleaseContractTest(unittest.TestCase):
         # its approval input.
         service = "secret/jenkins/mobile/shared/play-service"
         self.assertEqual(UPLOAD.count(service), 1)
-        for step in ("play/play-preflight.sh", "play/play-upload.sh", "release_notes.py"):
+        for step in ("play/play-preflight.sh", "play/play-upload.sh", "playRelease.releaseNotes(cfg.releaseNotesDir"):
             self.assertIn(step, UPLOAD)
         self.assertNotIn(service, STEP)
         self.assertNotIn("libraryResource('play/", STEP)
@@ -145,7 +148,7 @@ class AndroidReleaseContractTest(unittest.TestCase):
 
     def test_standard_native_releases_offer_internal_alpha_and_production_with_staged_rollout(self):
         self.assertIn("(cfg.tracks ?: ['internal', 'alpha', 'production']) as List", STEP)
-        self.assertIn("(cfg.releaseStatuses ?: ['completed', 'draft', 'inProgress']) as List", STEP)
+        self.assertIn("(cfg.releaseStatuses ?: playRelease.allowedStatuses()) as List", STEP)
         # The guarded Internal modes stay on the Internal track with their own statuses.
         guarded = {"ijing-learning", "chinese-almanac", "phone-activity-observer"}
         checked = set()
@@ -171,20 +174,58 @@ class AndroidReleaseContractTest(unittest.TestCase):
         self.assertEqual(len(checked), 11)
 
     def test_staged_rollout_fraction_is_validated_named_and_passed_to_the_upload(self):
-        self.assertIn("string(name: 'PLAY_ROLLOUT_FRACTION', defaultValue: '', trim: true,", STEP)
-        resolve = STEP[STEP.index("stage('Resolve release')"):STEP.index("stage('Fetch code')")]
-        self.assertIn("def stagedRollout = params.PLAY_TRACK in config.tracks && params.PLAY_RELEASE_STATUS == 'inProgress'",
-                      resolve)
-        self.assertIn("if (stagedRollout && (!(fraction ==~ /^0?\\.[0-9]+$/) || fraction.toBigDecimal() <= 0)) {", resolve)
-        self.assertIn("if (!stagedRollout && fraction) {", resolve)
-        approval = STEP[STEP.index("stage('Approve Google Play upload')"):STEP.index("stage('Publish to Google Play')")]
-        self.assertIn("""(params.PLAY_RELEASE_STATUS == 'inProgress' ? " at ${params.PLAY_ROLLOUT_FRACTION?.trim()}" : '')""",
-                      approval)
-        publish = STEP[STEP.index("stage('Publish to Google Play')"):]
-        self.assertIn("rolloutFraction: params.PLAY_ROLLOUT_FRACTION?.trim() ?: ''", publish)
-        self.assertIn("if (!(status in ['completed', 'draft', 'inProgress'])) {", STEP)
+        # Both release steps validate the fraction once, with the shared rule, and name and send that value.
+        for step in (STEP, FLUTTER_RELEASE):
+            self.assertIn("string(name: 'PLAY_ROLLOUT_FRACTION', defaultValue: '', trim: true,", step)
+            resolve = step[step.index("stage('Resolve release')"):step.index("stage('Fetch code')")]
+            self.assertIn("env.RELEASE_ROLLOUT_FRACTION = playRelease.rolloutFraction(track: params.PLAY_TRACK,\n"
+                          "                                    tracks: config.tracks, status: params.PLAY_RELEASE_STATUS, "
+                          "fraction: params.PLAY_ROLLOUT_FRACTION)", resolve)
+            self.assertIn("playRelease.gitRef(params.GIT_REF, config.branch)", resolve)
+            self.assertIn("playRelease.destination(params.PLAY_TRACK, params.PLAY_RELEASE_STATUS, "
+                          "env.RELEASE_ROLLOUT_FRACTION)", step)
+            self.assertIn("rolloutFraction: env.RELEASE_ROLLOUT_FRACTION ?: ''", step)
+            self.assertNotIn("PLAY_ROLLOUT_FRACTION?.trim()", step)
+        rule = RELEASE[RELEASE.index("def rolloutFraction(Map release)"):RELEASE.index("def releaseNotes(")]
+        self.assertIn("def staged = release.track in release.tracks && release.status == 'inProgress'", rule)
+        self.assertIn("if (staged && !(fraction ==~ /^0?\\.[0-9]*[1-9][0-9]*$/)) {", rule)
+        self.assertIn("if (!staged && fraction) {", rule)
+        # The pattern accepts exactly the fractions greater than 0 and less than 1.
+        pattern = re.compile(r"0?\.[0-9]*[1-9][0-9]*")
+        for accepted in ("0.05", ".5", "0.999", "0.000001"):
+            self.assertTrue(pattern.fullmatch(accepted), accepted)
+        for refused in ("0", "0.0", ".000", "1", "1.0", "0.5.1", "-0.5", "5", "0,5", ""):
+            self.assertFalse(pattern.fullmatch(refused), refused)
+        self.assertIn("checkStatuses('androidRelease', config.releaseStatuses)", STEP)
+        self.assertEqual(re.search(r"def allowedStatuses\(\) \{\n    return (\[.*\])", RELEASE).group(1),
+                         "['completed', 'draft', 'inProgress']")
         # An existing Internal release named for a Default listing operation is still draft or completed.
         self.assertIn("unsupported Default listing release status", STEP)
+
+    def test_release_steps_share_one_set_of_play_release_rules(self):
+        flutter_helper = (ROOT / "vars/flutterAndroid.groovy").read_text(encoding="utf-8")
+        self.assertIn("playRelease.checkTracks('androidRelease', config.tracks)", STEP)
+        self.assertIn("playRelease.checkTracks(step, config.tracks)", flutter_helper)
+        self.assertIn("releaseStatuses      : playRelease.allowedStatuses(),", flutter_helper)
+        for step in (STEP, FLUTTER_RELEASE, flutter_helper):
+            for gone in ("['internal', 'alpha', 'beta', 'production']", "gitRef != config.branch",
+                         "toBigDecimal", "Replace the Google Play store listing"):
+                self.assertNotIn(gone, step)
+        self.assertIn("return ['internal', 'alpha', 'beta', 'production']", RELEASE)
+        # The release notes are checked before the build with the tool the upload uses, outside the checkout.
+        fetch = STEP[STEP.index("stage('Fetch code')"):STEP.index("stage('Test, lint, build & sign AAB')")]
+        self.assertIn('playRelease.releaseNotes("${config.module}/src/main/play/release-notes", params.PLAY_TRACK,\n'
+                      "                                        '/dev/null')", fetch)
+        self.assertIn("playRelease.releaseNotes(\"${env.PLAY_METADATA_ROOT}/release-notes\", track, "
+                      "'.play-release-notes.json')", flutter_helper)
+        notes = RELEASE[RELEASE.index("def releaseNotes("):RELEASE.index("def destination(")]
+        self.assertIn("def tool = \"${pwd(tmp: true)}/play-tools/release_notes.py\"", notes)
+        self.assertIn("libraryResource('play/release_notes.py')", notes)
+        self.assertIn('python3 -I "$RELEASE_NOTES_TOOL"', notes)
+        # Both store-listing approvals are the same sentence.
+        for step in (STEP, FLUTTER_RELEASE):
+            approval = step[step.index("stage('Approve Play store listing')"):step.index("stage('Update Play store listing')")]
+            self.assertIn("input message: playRelease.storeListingApproval(packageName: ", approval)
 
     def test_store_listing_operation_plans_builds_nothing_and_applies_only_after_its_approval(self):
         self.assertIn("config.storeListingOperation = config.publishListingsWithRelease && !config.verifyInternalDraft &&\n"
@@ -202,12 +243,19 @@ class AndroidReleaseContractTest(unittest.TestCase):
         self.assertIn("when { expression { params.PLAY_TRACK == 'store-listing' } }", planning)
         self.assertIn('playUpload.planStoreListing(\n                                    metadataRoot: "${config.module}/src/main/play")',
                       planning)
+        guarded = STEP[STEP.index("stage('Verify Play listing metadata')"):plan]
+        self.assertIn("playUpload.planListing(", guarded)
+        self.assertIn('stash name: \'android-draft-listing\', includes: "${config.module}/src/main/play/**"', guarded)
         self.assertIn("archiveArtifacts artifacts: '.ci/play/store-listing-plan.json'", planning)
         approval = STEP[approve:update]
         self.assertNotIn("agent {", approval)
-        for named in ("${config.packageName}", "${env.RELEASE_COMMIT}", "${env.PLAY_LISTING_SUMMARY}",
-                      "${env.PLAY_LISTING_PLAN_SHA256}", "input message:"):
+        for named in ("packageName: config.packageName", "commit: env.RELEASE_COMMIT", "summary: env.PLAY_LISTING_SUMMARY",
+                      "planSha256: env.PLAY_LISTING_PLAN_SHA256", "input message:"):
             self.assertIn(named, approval)
+        wording = RELEASE[RELEASE.index("def storeListingApproval(Map listing)"):]
+        for named in ("${listing.packageName}", "${listing.metadataRoot}", "${listing.commit}", "${listing.summary}",
+                      "${listing.planSha256}", "stops if changes are already in review"):
+            self.assertIn(named, wording)
         applying = STEP[update:STEP.index("stage('Approve Play Data safety declaration')")]
         self.assertIn("params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'store-listing'", applying)
         self.assertIn("unstash 'android-store-listing'", applying)
@@ -356,27 +404,6 @@ exit 7
         self.assertEqual(rejected.stdout, b"")
         self.assertIn("PLAY_LISTING_REPLACE_GRAPHICS must be true or false", rejected.stderr.decode())
         self.assertFalse(list(self.workspace.glob("play-service.*")))
-
-    def test_release_notes_need_track_or_default_file_for_every_locale(self):
-        notes = self.workspace / "notes"
-        settings = {"RELEASE_NOTES_DIR": str(notes), "PLAY_TRACK": "internal"}
-        missing = self.run_bash(NOTES, settings)
-        self.assertNotEqual(missing.returncode, 0)
-
-        (notes / "en-US").mkdir(parents=True)
-        (notes / "en-US/internal.txt").write_text("Internal notes", encoding="utf-8")
-        (notes / "zh-TW").mkdir()
-        (notes / "zh-TW/default.txt").write_text("預設說明", encoding="utf-8")
-        ok = self.run_bash(NOTES, settings)
-        self.assertEqual(ok.returncode, 0, ok.stderr.decode())
-        self.assertEqual(ok.stdout.decode().splitlines(), ["en-US: internal.txt", "zh-TW: default.txt"])
-
-        (notes / "zh-CN").mkdir()
-        (notes / "zh-CN/production.txt").write_text("Only production", encoding="utf-8")
-        (notes / "zh-CN/default.txt").write_text("", encoding="utf-8")
-        rejected = self.run_bash(NOTES, settings)
-        self.assertNotEqual(rejected.returncode, 0)
-        self.assertIn("zh-CN", rejected.stderr.decode())
 
     def fake_bundle(self, package="com.example.app", signer=SIGNER, jar_report="jar verified.", entries="base/manifest/AndroidManifest.xml"):
         release_dir = self.workspace / "app/build/outputs/bundle/release"

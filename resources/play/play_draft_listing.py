@@ -1,29 +1,25 @@
 """Validate or update app support and graphics for a verified Internal release."""
 
-import hashlib
-import json
 import pathlib
 import re
 import struct
 import sys
 
 import play_api
-from play_api import sha256_hex as image_digest
-from play_upload import listing_text, read_required_text, verify_play_bundle
+from play_api import SUBMIT_QUERY as COMMIT_QUERY
+from play_upload import (EMAIL, HTTPS_URL, PNG_HEADER, approved_plan, digest, listing_image_hashes, listing_rows,
+                         listing_text, plan_json, read_required_text, upload_approved_image, verify_play_bundle,
+                         write_listing_text)
 
 
+LABEL = 'Play listing'
 LOCALES = ('en-US', 'zh-TW')
 IMAGE_TYPES = {'feature-graphic': 'featureGraphic', 'phone-screenshots': 'phoneScreenshots'}
-COMMIT_QUERY = '?changesInReviewBehavior=ERROR_IF_IN_REVIEW'
-
-
-def digest(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def png_asset(path: pathlib.Path, root: pathlib.Path, image_type: str) -> dict:
     data = path.read_bytes()
-    if len(data) < 29 or data[:16] != b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR':
+    if len(data) < 29 or data[:16] != PNG_HEADER:
         raise SystemExit(f'Expected a PNG image: {path.name}')
     width, height, depth, color = struct.unpack('>IIBB', data[16:26])
     if depth != 8 or color != 2:
@@ -38,13 +34,13 @@ def png_asset(path: pathlib.Path, root: pathlib.Path, image_type: str) -> dict:
 
 def plan(root: pathlib.Path) -> dict:
     email = read_required_text(root / 'contact-email.txt')
-    if not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email):
+    if not EMAIL.fullmatch(email):
         raise SystemExit('A public support email is required in contact-email.txt')
     details = {'contactEmail': email}
     website = root / 'contact-website.txt'
     if website.is_file():
         url = read_required_text(website)
-        if not re.fullmatch(r'https://[^\s/]+(?:/[^\s]*)?', url):
+        if not HTTPS_URL.fullmatch(url):
             raise SystemExit('The support website in contact-website.txt must be an HTTPS URL')
         details['contactWebsite'] = url
     listings = {}
@@ -52,8 +48,8 @@ def plan(root: pathlib.Path) -> dict:
     for locale in LOCALES:
         directory = root / 'listings' / locale
         listing = listing_text(directory)
-        if not listing or len(listing['title']) > 30:
-            raise SystemExit(f'Complete listing text with a title of at most 30 characters is required for {locale}')
+        if not listing:
+            raise SystemExit(f'Complete listing text is required for {locale}')
         listings[locale] = listing
         images[locale] = {}
         for local_name, image_type in IMAGE_TYPES.items():
@@ -70,7 +66,7 @@ def plan(root: pathlib.Path) -> dict:
 
 
 def plan_bytes(root: pathlib.Path) -> bytes:
-    return (json.dumps(plan(root), ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode('utf-8')
+    return plan_json(plan(root))
 
 
 def verify_release(token: str, edit_url: str, version: str, sha256: str, status: str, only_internal_draft: bool) -> dict:
@@ -118,16 +114,11 @@ def release_summary(releases: list) -> list:
 
 def listing_state(token: str, edit_url: str, approved: dict) -> dict:
     details = play_api.request_json('GET', edit_url + '/details', token=token)
-    rows = play_api.request_json('GET', edit_url + '/listings', token=token).get('listings', [])
-    listings = {row['language']: row for row in rows}
-    images = {}
-    for locale, image_types in approved['images'].items():
-        images[locale] = {}
-        for image_type in (*image_types, 'icon'):
-            path = f'/listings/{locale}/{image_type}'
-            rows = (play_api.request_json('GET', edit_url + path, token=token).get('images', [])
-                    if locale in listings else [])
-            images[locale][image_type] = [image_digest(row.get('sha256', '')) for row in rows]
+    listings = listing_rows(token, edit_url)
+    images = {locale: {image_type: listing_image_hashes(token, edit_url + f'/listings/{locale}/{image_type}')
+                       if locale in listings else []
+                       for image_type in (*image_types, 'icon')}
+              for locale, image_types in approved['images'].items()}
     return {'details': details, 'listings': listings, 'images': images}
 
 
@@ -203,28 +194,13 @@ def update_listing(token: str, edit_url: str, upload_edit_url: str, existing: di
         play_api.request_json('PATCH', edit_url + '/details', token=token, data=details_patch)
 
     for locale, listing in approved['listings'].items():
-        locale_url = edit_url + f'/listings/{locale}'
-        if locale not in expected_listings:
-            expected_listings[locale] = {'language': locale, **listing}
-            play_api.request_json('PUT', locale_url, token=token, data=expected_listings[locale])
-        else:
-            current = expected_listings[locale]
-            patch = {field: value for field, value in listing.items() if current.get(field) != value}
-            if patch:
-                play_api.request_json('PATCH', locale_url, token=token, data=patch)
-                expected_listings[locale] = {**current, **patch}
+        expected_listings[locale], _ = write_listing_text(token, edit_url + f'/listings/{locale}', locale,
+                                                          expected_listings.get(locale), listing)
 
         for image_type, assets in approved['images'][locale].items():
             count = len(existing['images'][locale][image_type])
             for asset in assets[count:]:
-                data = (root / asset['file']).read_bytes()
-                if digest(data) != asset['sha256']:
-                    raise SystemExit(f'Image changed after approval: {asset["file"]}')
-                uploaded = play_api.request_json('POST',
-                    upload_edit_url + f'/listings/{locale}/{image_type}?uploadType=media', token=token,
-                    data=data, content_type='image/png')
-                if image_digest(uploaded.get('image', {}).get('sha256', '')) != asset['sha256']:
-                    raise SystemExit(f'Play returned a different SHA-256 for {asset["file"]}')
+                upload_approved_image(token, upload_edit_url + f'/listings/{locale}/{image_type}', root, asset)
             print(f'Play {locale} {image_type}: {len(assets)} approved image(s), {len(assets) - count} uploaded.')
     return {'details': expected_details, 'listings': expected_listings, 'images': expected_images}
 
@@ -235,22 +211,20 @@ def run(service_path: str, package: str, version: str, sha256: str, root: pathli
         raise SystemExit('Expected Internal status draft or completed and listing operation validate or submit')
     validate_only = operation == 'validate'
     only_internal_draft = status == 'draft' and not validate_only
-    prepared = plan_bytes(root)
-    if digest(prepared) != approved_digest:
-        raise SystemExit('Play listing files differ from the approved plan')
-    approved = json.loads(prepared)
+    root = root.resolve()
+    approved = approved_plan(plan_bytes(root), approved_digest)
     token = play_api.access_token(play_api.load_service(service_path))
     base = play_api.app_url(package)
     if validate_only:
         report_lifecycle(token, base, 'internal', version)
-    edit_id = play_api.quote(play_api.request_json('POST', base + '/edits', token=token)['id'])
-    edit_url = base + f'/edits/{edit_id}'
+    edit_path = play_api.open_edit(token, base)
+    edit_url = base + edit_path
     committed = False
     try:
         existing = listing_state(token, edit_url, approved)
         report_listing(existing, approved, 'before')
         baseline = verify_release(token, edit_url, version, sha256, status, only_internal_draft)
-        target = update_listing(token, edit_url, play_api.upload_url(package) + f'/edits/{edit_id}',
+        target = update_listing(token, edit_url, play_api.upload_url(package) + edit_path,
                                 existing, approved, root, validate_only)
         if listing_state(token, edit_url, approved) != target:
             raise SystemExit('Listing edit does not match the approved data')
@@ -259,7 +233,7 @@ def run(service_path: str, package: str, version: str, sha256: str, root: pathli
         if validate_only or target != existing:
             play_api.request_json('POST', edit_url + ':validate', token=token)
         if not validate_only and target != existing:
-            play_api.request_json('POST', edit_url + ':commit' + COMMIT_QUERY, token=token)
+            play_api.commit_edit(token, edit_url, COMMIT_QUERY, f'{LABEL} commit')
             committed = True
             print('Play accepted the listing commit. Changes queued in Play Console are also sent for review.')
         if not validate_only and not committed:
@@ -268,17 +242,10 @@ def run(service_path: str, package: str, version: str, sha256: str, root: pathli
             report_listing(target, approved, 'validated')
     finally:
         if not committed:
-            failed = sys.exc_info()[0] is not None
-            try:
-                play_api.request_json('DELETE', edit_url, token=token)
+            if play_api.discard_edit(token, edit_url, LABEL):
                 print('Play discarded the temporary listing edit.')
-            except (SystemExit, OSError) as error:
-                if not failed:
-                    raise
-                print(f'Unable to discard the temporary listing edit: {error}', file=sys.stderr)
 
-    edit = play_api.request_json('POST', base + '/edits', token=token)
-    read_url = base + '/edits/' + play_api.quote(edit['id'])
+    read_url = base + play_api.open_edit(token, base)
     try:
         readback = listing_state(token, read_url, approved)
         report_listing(readback, approved, 'readback')
@@ -286,7 +253,7 @@ def run(service_path: str, package: str, version: str, sha256: str, root: pathli
             raise SystemExit('Google Play readback differs from the verified listing edit')
         after = verify_release(token, read_url, version, sha256, status, only_internal_draft)
     finally:
-        play_api.request_json('DELETE', read_url, token=token)
+        play_api.discard_edit(token, read_url, LABEL)
     if not validate_only:
         report_lifecycle(token, base, 'internal', version)
         active_tracks = {track['track']: track['releases'] for track in after['tracks']

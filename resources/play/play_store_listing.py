@@ -9,6 +9,8 @@ language: `title.txt`, `short-description.txt` and `full-description.txt` (all t
 
 `summary PLAN_JSON` prints one line that names the languages, parts and app details of a plan, for the approval.
 
+The layout, text limits, contact formats and plan rules are the ones play_upload.py keeps for every listing tool.
+
 `apply SERVICE_JSON PACKAGE METADATA_ROOT PLAN_SHA256` refuses files that differ from the approved plan. In one edit
 it writes the listing text that differs, replaces each image set that differs and patches the app details that
 differ. It checks the edit, that no track's releases changed and that every other image set and language stayed as it
@@ -16,30 +18,29 @@ was, then commits, sending the changes for review, and reads them back from a fr
 nothing is discarded.
 """
 
-import hashlib
 import json
 import pathlib
-import re
 import struct
 import sys
 
 import play_api
-from play_default_listing import commit_edit, discard_edit, inside, open_edit, safe_api_error
-from play_draft_listing import digest
-from play_upload import DETAIL_FILES, IMAGE_TYPES, canonical_release, listing_text, read_required_text
+from play_api import SUBMIT_QUERY, safe_api_error
+from play_upload import (DETAIL_FILES, EMAIL, HTTPS_URL, IMAGE_TYPES, PACKAGE, PNG_HEADER, SHA256, approved_plan,
+                         canonical_release, digest, inside, listing_image_hashes, listing_rows, listing_text, plan_json,
+                         read_required_text, upload_approved_image, write_listing_text)
+from release_notes import LANGUAGE
 
 
-SUBMIT_QUERY = '?changesInReviewBehavior=ERROR_IF_IN_REVIEW'
+LABEL = 'Play store listing'
 IMAGE_TYPE_NAMES = tuple(dict.fromkeys(IMAGE_TYPES.values()))
 SINGLE_IMAGE_TYPES = ('icon', 'featureGraphic', 'tvBanner')
 FIXED_PNG_SIZES = {'icon': (512, 512), 'featureGraphic': (1024, 500)}
-LANGUAGE = re.compile(r'[a-z]{2,3}(?:-[A-Z]{2})?')
 IMAGE_SUFFIXES = ('.png', '.jpg', '.jpeg')
 
 
 def image_asset(path: pathlib.Path, root: pathlib.Path, image_type: str) -> dict:
     data = path.read_bytes()
-    if data[:16] == b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' and len(data) >= 24:
+    if data[:16] == PNG_HEADER and len(data) >= 24:
         content_type = 'image/png'
         size = struct.unpack('>II', data[16:24])
         if image_type in FIXED_PNG_SIZES and size != FIXED_PNG_SIZES[image_type]:
@@ -89,9 +90,9 @@ def app_details(root: pathlib.Path) -> dict:
         if '\n' in value:
             raise SystemExit(f'{name} must hold one line')
         details[field] = value
-    if 'contactEmail' in details and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', details['contactEmail']):
+    if 'contactEmail' in details and not EMAIL.fullmatch(details['contactEmail']):
         raise SystemExit('contact-email.txt must hold one public support email')
-    if 'contactWebsite' in details and not re.fullmatch(r'https://[^\s/]+(?:/\S*)?', details['contactWebsite']):
+    if 'contactWebsite' in details and not HTTPS_URL.fullmatch(details['contactWebsite']):
         raise SystemExit('contact-website.txt must hold one https URL')
     if 'defaultLanguage' in details and not LANGUAGE.fullmatch(details['defaultLanguage']):
         raise SystemExit('default-language.txt must hold one Play listing language')
@@ -109,8 +110,6 @@ def plan(root: pathlib.Path) -> dict:
         if not LANGUAGE.fullmatch(language):
             raise SystemExit(f'Not a Play listing language: {language}')
         text = listing_text(directory)
-        if text and len(text['title']) > 30:
-            raise SystemExit(f'The title for {language} exceeds 30 characters')
         sets = image_sets(root, directory)
         if not text and not sets:
             raise SystemExit(f'No listing text or images for {language}')
@@ -124,7 +123,7 @@ def plan(root: pathlib.Path) -> dict:
 
 
 def plan_bytes(root: pathlib.Path) -> bytes:
-    return (json.dumps(plan(root), ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode('utf-8')
+    return plan_json(plan(root))
 
 
 def summary(approved: dict) -> str:
@@ -144,21 +143,15 @@ def track_snapshot(token: str, edit_url: str) -> str:
     tracks = play_api.request_json('GET', edit_url + '/tracks', token=token).get('tracks', [])
     normalized = sorted(json.dumps({**track, 'releases': sorted(canonical_release(r) for r in track.get('releases', []))},
                                    sort_keys=True) for track in tracks)
-    return hashlib.sha256(json.dumps(normalized).encode('utf-8')).hexdigest()
+    return digest(json.dumps(normalized).encode('utf-8'))
 
 
 def state(token: str, edit_url: str) -> dict:
     details = play_api.request_json('GET', edit_url + '/details', token=token)
-    rows = play_api.request_json('GET', edit_url + '/listings', token=token).get('listings', [])
-    listings = {row['language']: row for row in rows}
-    if len(listings) != len(rows):
-        raise SystemExit('Google Play returned more than one listing for a language')
-    images = {}
-    for language in sorted(listings):
-        for image_type in IMAGE_TYPE_NAMES:
-            url = edit_url + f'/listings/{play_api.quote(language)}/{image_type}'
-            rows = play_api.request_json('GET', url, token=token).get('images', [])
-            images[f'{language}/{image_type}'] = [play_api.sha256_hex(row.get('sha256') or '') for row in rows]
+    listings = listing_rows(token, edit_url)
+    images = {f'{language}/{image_type}':
+              listing_image_hashes(token, edit_url + f'/listings/{play_api.quote(language)}/{image_type}')
+              for language in sorted(listings) for image_type in IMAGE_TYPE_NAMES}
     return {'details': details, 'listings': listings, 'images': images}
 
 
@@ -179,16 +172,13 @@ def apply_changes(token: str, edit_url: str, upload_edit_url: str, root: pathlib
                   approved: dict) -> list:
     changes = []
     for language, listing in approved['listings'].items():
-        url = edit_url + f'/listings/{play_api.quote(language)}'
         current = before['listings'].get(language)
+        _, written = write_listing_text(token, edit_url + f'/listings/{play_api.quote(language)}', language, current,
+                                        listing)
         if current is None:
-            play_api.request_json('PUT', url, token=token, data={'language': language, **listing})
             changes.append(f'{language} listing text added')
-            continue
-        patch = {key: value for key, value in listing.items() if current.get(key) != value}
-        if patch:
-            play_api.request_json('PATCH', url, token=token, data=patch)
-            changes.append(f'{language} {", ".join(sorted(patch))}')
+        elif written:
+            changes.append(f'{language} {", ".join(written)}')
     for language, sets in approved['images'].items():
         for image_type, assets in sets.items():
             hashes = [asset['sha256'] for asset in assets]
@@ -199,14 +189,7 @@ def apply_changes(token: str, edit_url: str, upload_edit_url: str, root: pathlib
             if current:
                 play_api.request_json('DELETE', edit_url + path, token=token)
             for asset in assets:
-                data = inside(root, root / asset['file']).read_bytes()
-                if digest(data) != asset['sha256']:
-                    raise SystemExit(f'Image changed after approval: {asset["file"]}')
-                uploaded = play_api.request_json('POST', upload_edit_url + path + '?uploadType=media',
-                                                 token=token, data=data, content_type=asset['contentType'])
-                returned = uploaded.get('image', {}).get('sha256')
-                if not returned or play_api.sha256_hex(returned) != asset['sha256']:
-                    raise SystemExit(f'Play did not confirm the SHA-256 of {asset["file"]}')
+                upload_approved_image(token, upload_edit_url + path, root, asset, asset['contentType'])
             changes.append(f'{language} {image_type} ({len(assets)})')
     patch = {key: value for key, value in approved['details'].items() if before['details'].get(key) != value}
     if patch:
@@ -223,17 +206,13 @@ def verify(token: str, edit_url: str, expected: dict, tracks: str, label: str) -
 
 
 def run(service_path: str, package: str, root: pathlib.Path, approved_digest: str) -> None:
-    if (not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+', package)
-            or not re.fullmatch(r'[a-f0-9]{64}', approved_digest)):
+    if not PACKAGE.fullmatch(package) or not SHA256.fullmatch(approved_digest):
         raise SystemExit('Invalid approved package or listing plan SHA-256')
     root = root.resolve()
-    prepared = plan_bytes(root)
-    if digest(prepared) != approved_digest:
-        raise SystemExit('Play listing files differ from the approved plan')
-    approved = json.loads(prepared)
+    approved = approved_plan(plan_bytes(root), approved_digest)
     token = play_api.access_token(play_api.load_service(service_path))
     base = play_api.app_url(package)
-    edit_path = open_edit(token, base)
+    edit_path = play_api.open_edit(token, base)
     edit_url = base + edit_path
     committed = False
     try:
@@ -251,18 +230,18 @@ def run(service_path: str, package: str, root: pathlib.Path, approved_digest: st
         for change in changes:
             print(f'Play store listing change: {change}.')
         play_api.request_json('POST', edit_url + ':validate', token=token)
-        commit_edit(token, edit_url, SUBMIT_QUERY, 'review submission')
+        play_api.commit_edit(token, edit_url, SUBMIT_QUERY, f'{LABEL} review submission')
         committed = True
         print('Play store listing committed and sent for review.')
     finally:
         if not committed:
-            discard_edit(token, edit_url)
+            play_api.discard_edit(token, edit_url, LABEL)
 
-    read_url = base + open_edit(token, base)
+    read_url = base + play_api.open_edit(token, base)
     try:
         verify(token, read_url, expected, tracks, 'readback')
     finally:
-        discard_edit(token, read_url)
+        play_api.discard_edit(token, read_url, LABEL)
     print(f'Play store listing readback verified: {summary(approved)}; listing plan SHA-256 {approved_digest}.')
 
 
@@ -280,10 +259,10 @@ def main(argv: list[str]) -> None:
         run(service_path, package, pathlib.Path(metadata_root), approved_digest)
     except SystemExit as error:
         if str(error).startswith('Google Play API '):
-            raise SystemExit(f'Play store listing operation stopped: {safe_api_error(error)}') from None
+            raise SystemExit(f'{LABEL} operation stopped: {safe_api_error(error)}') from None
         raise
     except (OSError, ValueError, KeyError) as error:
-        raise SystemExit(f'Play store listing operation stopped: {safe_api_error(error)}') from None
+        raise SystemExit(f'{LABEL} operation stopped: {safe_api_error(error)}') from None
 
 
 if __name__ == '__main__':

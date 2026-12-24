@@ -12,7 +12,9 @@ def config(Map cfg, String step) {
             coverageFloor   : (backend.coverageFloor ?: 0).toString(),
             postgresDatabase: (backend.postgresDatabase ?: '') as String
         ] : null,
-        tracks               : (cfg.tracks ?: ['internal', 'alpha', 'beta', 'production']) as List,
+        // Every track unless the project narrows the choice.
+        tracks               : (cfg.tracks ?: playRelease.allowedTracks()) as List,
+        releaseStatuses      : playRelease.allowedStatuses(),
         // Send the store listing in android/app/src/main/play/listings with each release, and offer
         // PLAY_TRACK=store-listing to publish it alone. Without it a release sends no listing.
         publishListingsWithRelease: cfg.publishListingsWithRelease == true
@@ -35,11 +37,7 @@ def config(Map cfg, String step) {
             error "${step}: invalid backendTests.postgresDatabase '${config.backendTests.postgresDatabase}'"
         }
     }
-    config.tracks.each { track ->
-        if (!(track in ['internal', 'alpha', 'beta', 'production'])) {
-            error "${step}: unsupported track '${track}'"
-        }
-    }
+    playRelease.checkTracks(step, config.tracks)
     return config
 }
 
@@ -119,49 +117,14 @@ def resolveVersion() {
     echo "Release version: ${env.PLAY_VERSION_NAME}+${env.PLAY_VERSION_CODE}"
 }
 
-// Load <language>/<track>.txt or <language>/default.txt for every release-notes language into
-// .play-release-notes.json. Fails when no language has notes.
+// Collect the release notes of the track into .play-release-notes.json with the shared rule (playRelease.releaseNotes)
+// and keep the en-US notes, or else the first language's, in PLAY_RELEASE_NOTES for the approval.
 def loadReleaseNotes(String track) {
-    def releaseNotesRoot = "${env.PLAY_METADATA_ROOT}/release-notes"
-    def releaseNotesByLanguage = [:]
-    def releaseNoteSources = []
-    if (fileExists(releaseNotesRoot)) {
-        def languageOutput = ''
-        withEnv(["RELEASE_NOTES_ROOT=${releaseNotesRoot}"]) {
-            languageOutput = sh(returnStdout: true, script: '''#!/bin/bash
+    playRelease.releaseNotes("${env.PLAY_METADATA_ROOT}/release-notes", track, '.play-release-notes.json')
+    env.PLAY_RELEASE_NOTES = sh(returnStdout: true, script: '''#!/bin/bash
 set -euo pipefail
-find "${RELEASE_NOTES_ROOT}" -mindepth 1 -maxdepth 1 -type d -printf '%f\\n' | sort
+python3 -I -c 'import json; notes = json.load(open(".play-release-notes.json", encoding="utf-8")); print(notes.get("en-US") or notes[sorted(notes)[0]])'
 ''').trim()
-        }
-        def languages = languageOutput ? languageOutput.readLines() : []
-        languages.each { language ->
-            if (!(language ==~ /^[a-z]{2,3}(?:-[A-Z][A-Za-z0-9]{1,7})?$/)) {
-                error "Invalid Google Play release note language: ${language}"
-            }
-            def releaseNotesPath = ["${releaseNotesRoot}/${language}/${track}.txt", "${releaseNotesRoot}/${language}/default.txt"]
-                .find { fileExists(it) }
-            if (releaseNotesPath) {
-                def releaseNotes = readFile(releaseNotesPath).trim()
-                if (!releaseNotes) {
-                    error "Google Play release notes are empty: ${releaseNotesPath}"
-                }
-                if (releaseNotes.length() > 500) {
-                    error "Google Play release notes exceed 500 characters for ${language}: ${releaseNotes.length()}"
-                }
-                releaseNotesByLanguage[language] = releaseNotes
-                releaseNoteSources.add(releaseNotesPath)
-            }
-        }
-    }
-    if (!releaseNotesByLanguage) {
-        error "Missing Google Play release notes metadata in ${releaseNotesRoot}"
-    }
-    def previewLanguage = releaseNotesByLanguage.containsKey('en-US') ? 'en-US' : releaseNotesByLanguage.keySet().toList().sort()[0]
-    env.PLAY_RELEASE_NOTES = releaseNotesByLanguage[previewLanguage]
-    writeFile(file: '.play-release-notes.json',
-        text: groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(releaseNotesByLanguage)) + '\n')
-    echo "PLAY_RELEASE_NOTES_LANGUAGES=${releaseNotesByLanguage.keySet().toList().sort().join(',')}"
-    echo "PLAY_RELEASE_NOTES_SOURCES=${releaseNoteSources.join(',')}"
 }
 
 // A project that sends its store listing with releases must keep one; the approval names it.
