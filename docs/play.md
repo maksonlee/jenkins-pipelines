@@ -3,10 +3,11 @@
 `androidRelease` ([android.md](android.md)) and `flutterRelease` ([flutter.md](flutter.md)) publish to Google Play
 with the same library code, so the rules on this page hold for both:
 
-- `vars/playRelease.groovy` holds the release rules: the tracks and statuses, `GIT_REF`, the staged rollout
-  fraction, the release notes check and the wording the approvals share. It reads no credentials. The
+- `vars/playRelease.groovy` holds the release rules: the tracks and statuses, the staged rollout fraction, the
+  release notes check and the wording the approvals share. It reads no credentials. `GIT_REF` follows
+  `checkoutReleaseCommit.gitRef`, the rule of every manual release and deployment, including the
   `android/gst-stream-wall/release` and `unity/math-runner-android-build-in-docker` jobs, which have their own
-  Jenkinsfiles, check `GIT_REF` with it too.
+  Jenkinsfiles.
 - `vars/playUpload.groovy` and the tools in `resources/play` are the only code that talks to Google Play. They read
   the service account from Vault `secret/jenkins/mobile/shared/play-service` only after a manual approval. The
   listing tools take their common rules (layout, text limits, contact formats, the approved plan, the edit commit)
@@ -18,7 +19,7 @@ with the same library code, so the rules on this page hold for both:
 A project may offer the tracks `internal`, `alpha`, `beta` and `production`; the first one listed is the default.
 Native releases offer `internal`, `alpha` and `production` unless the project lists its own; Flutter releases offer
 all four. `PLAY_RELEASE_STATUS` is `completed`, `draft` or `inProgress`. `GIT_REF` is the release branch or a full
-40-character commit SHA, which must already be on the branch.
+40-character commit SHA in either case, which must already be on the branch.
 
 ## Staged rollout
 

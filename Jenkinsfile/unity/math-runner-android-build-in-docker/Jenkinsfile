@@ -26,7 +26,7 @@ pipeline {
         stage('Validate candidate') {
             steps {
                 script {
-                    def gitRef = playRelease.gitRef(params.GIT_REF, 'main')
+                    def gitRef = checkoutReleaseCommit.gitRef(params.GIT_REF, 'main')
                     def versionName = params.VERSION_NAME?.trim()
                     def versionCode = params.ANDROID_VERSION_CODE?.trim()
                     if (!versionName || !(versionName ==~ /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/)) {
@@ -36,7 +36,7 @@ pipeline {
                             versionCode.length() > 10 || versionCode.toLong() > 2100000000L) {
                         error 'ANDROID_VERSION_CODE must be an integer from 1 to 2100000000'
                     }
-                    env.CANDIDATE_REF = gitRef.toLowerCase()
+                    env.CANDIDATE_REF = gitRef
                     env.VERSION_NAME = versionName
                     env.ANDROID_VERSION_CODE = versionCode
                     env.UNITY_IMAGE = buildImages.unityAndroid()

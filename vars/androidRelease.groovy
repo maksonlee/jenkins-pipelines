@@ -56,7 +56,7 @@ def call(Map cfg) {
                     stage('Resolve release') {
                         steps {
                             script {
-                                def gitRef = playRelease.gitRef(params.GIT_REF, config.branch)
+                                def gitRef = checkoutReleaseCommit.gitRef(params.GIT_REF, config.branch)
                                 if (params.PLAY_TRACK == 'default-listing' && !(gitRef ==~ /^[0-9a-fA-F]{40}$/)) {
                                     error 'GIT_REF must be a full commit SHA for a default store listing save'
                                 }

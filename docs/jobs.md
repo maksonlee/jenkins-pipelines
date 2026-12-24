@@ -306,7 +306,7 @@ them (`@Library('jenkins-shared-lib') _` at the top):
 
 | Step | Use |
 | --- | --- |
-| `checkoutReleaseCommit(repo:, branch:, gitRef:)` | Clones the project into `source` and checks out the branch tip or a full SHA already on the branch; returns the commit. Every manual release and deploy job with its own Jenkinsfile uses it. |
+| `checkoutReleaseCommit(repo:, branch:, gitRef:)` | Clones the project into `source` and checks out the branch tip or a full SHA already on the branch; returns the commit. `checkoutReleaseCommit.gitRef(value, branch)` is its `GIT_REF` rule alone (the branch, or a full 40-character SHA in either case, returned in lowercase), which `androidRelease`, `flutterRelease` and the release jobs that check out in their own way also use. Every manual release and deploy job with its own Jenkinsfile uses it. |
 | `jsonField(file, key)` | One field of a JSON file as text (this Jenkins has no `readJSON`). Check the value with a regex before using it. |
 | `androidBundle.verify(aab:, packageName:, ...)` | `verify-aab.sh` with the pinned bundletool; returns the version, signer and SHA-256 of the bundle. Used by `androidRelease`, veil-android and termstay. |
 | `playUpload(...)` | The version preflight and the one-edit upload with the tools in `resources/play`; the only place those jobs read the Play service account, always after the approval. Used by `flutterRelease`, `androidRelease` and veil-android. Its `planStoreListing`, `storeListingSummary` and `storeListing` (`play_store_listing.py`) serve the `store-listing` operation of `androidRelease` and `flutterRelease` and veil-android's listing mode. The release rules that `androidRelease` and `flutterRelease` share are in `playRelease` ([play.md](play.md)). |

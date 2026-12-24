@@ -47,7 +47,7 @@ def call(Map cfg) {
                     stage('Resolve release') {
                         steps {
                             script {
-                                def gitRef = playRelease.gitRef(params.GIT_REF, config.branch)
+                                def gitRef = checkoutReleaseCommit.gitRef(params.GIT_REF, config.branch)
                                 if (!(params.PLAY_TRACK in config.tracks + config.metadataOperations) ||
                                     !(params.PLAY_RELEASE_STATUS in config.releaseStatuses)) {
                                     error 'PLAY_TRACK or PLAY_RELEASE_STATUS is not offered for this project'

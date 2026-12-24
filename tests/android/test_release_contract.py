@@ -182,7 +182,7 @@ class AndroidReleaseContractTest(unittest.TestCase):
             self.assertIn("env.RELEASE_ROLLOUT_FRACTION = playRelease.rolloutFraction(track: params.PLAY_TRACK,\n"
                           "                                    tracks: config.tracks, status: params.PLAY_RELEASE_STATUS, "
                           "fraction: params.PLAY_ROLLOUT_FRACTION)", resolve)
-            self.assertIn("playRelease.gitRef(params.GIT_REF, config.branch)", resolve)
+            self.assertIn("checkoutReleaseCommit.gitRef(params.GIT_REF, config.branch)", resolve)
             self.assertIn("playRelease.destination(params.PLAY_TRACK, params.PLAY_RELEASE_STATUS, "
                           "env.RELEASE_ROLLOUT_FRACTION)", step)
             self.assertIn("rolloutFraction: env.RELEASE_ROLLOUT_FRACTION ?: ''", step)
@@ -236,8 +236,7 @@ class AndroidReleaseContractTest(unittest.TestCase):
         for job in ("android/gst-stream-wall/release", "unity/math-runner-android-build-in-docker"):
             with self.subTest(job=job):
                 jenkinsfile = (ROOT / "Jenkinsfile" / job / "Jenkinsfile").read_text(encoding="utf-8")
-                self.assertIn("def gitRef = playRelease.gitRef(params.GIT_REF, 'main')", jenkinsfile)
-                self.assertNotIn("GIT_REF must be", jenkinsfile)
+                self.assertIn("def gitRef = checkoutReleaseCommit.gitRef(params.GIT_REF, 'main')", jenkinsfile)
         # Both store-listing approvals are the same sentence.
         for step in (STEP, FLUTTER_RELEASE):
             approval = step[step.index("stage('Approve Play store listing')"):step.index("stage('Update Play store listing')")]
@@ -256,6 +255,25 @@ class AndroidReleaseContractTest(unittest.TestCase):
                                         capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr.decode())
                 self.assertEqual(result.stdout.decode("utf-8").strip(), shown)
+
+    def test_every_manual_release_and_deployment_checks_git_ref_with_one_rule(self):
+        checkout = (ROOT / "vars/checkoutReleaseCommit.groovy").read_text(encoding="utf-8")
+        rule = checkout[checkout.index("def gitRef(value, String branch)"):]
+        self.assertIn("def ref = (value ?: '').toString().trim()", rule)
+        self.assertIn("if (ref != branch && !(ref ==~ /^[0-9a-fA-F]{40}$/)) {", rule)
+        self.assertIn('error "GIT_REF must be ${branch} or a full 40-character commit SHA"', rule)
+        self.assertIn("return ref == branch ? ref : ref.toLowerCase()", rule)
+        # The checkout uses the rule and passes the normalized reference to its script.
+        self.assertIn("def ref = gitRef(cfg.gitRef, branch)", checkout)
+        self.assertIn('"RELEASE_GIT_REF=${ref}"', checkout)
+        # No other step or Jenkinsfile keeps its own copy. The default store listing save, which needs a SHA, is a
+        # rule of its own.
+        own = re.compile(r"""error ["']GIT_REF must be (?!a full commit SHA for a default store listing save)""")
+        others = [path.relative_to(ROOT).as_posix()
+                  for path in [*(ROOT / "vars").glob("*.groovy"), *(ROOT / "Jenkinsfile").rglob("Jenkinsfile")]
+                  if path.name != "checkoutReleaseCommit.groovy" and own.search(path.read_text(encoding="utf-8"))]
+        self.assertEqual(others, [])
+        self.assertNotIn("def gitRef(", RELEASE)
 
     def test_store_listing_operation_plans_builds_nothing_and_applies_only_after_its_approval(self):
         self.assertIn("config.storeListingOperation = config.publishListingsWithRelease && !config.verifyInternalDraft &&\n"

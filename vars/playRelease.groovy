@@ -1,6 +1,7 @@
 // The rules that the Google Play release steps androidRelease and flutterRelease share: which tracks and statuses a
-// release may take, what GIT_REF and PLAY_ROLLOUT_FRACTION may hold, the release notes check, and the wording of the
-// approvals. Nothing here reads credentials or talks to Google Play; playUpload does that, after the approval.
+// release may take, what PLAY_ROLLOUT_FRACTION may hold, the release notes check, and the wording of the approvals.
+// GIT_REF follows checkoutReleaseCommit.gitRef, the rule every manual release and deployment shares. Nothing here
+// reads credentials or talks to Google Play; playUpload does that, after the approval.
 // Every value is passed explicitly: a job's first build has no parameter environment variables.
 
 // The Google Play tracks a project may offer.
@@ -27,15 +28,6 @@ def checkStatuses(String step, List statuses) {
             error "${step}: unsupported release status '${status}'"
         }
     }
-}
-
-// GIT_REF is the release branch or a full commit SHA; resolve-commit.sh then requires the commit to be on the branch.
-def gitRef(value, String branch) {
-    def ref = value?.trim()
-    if (!ref || (ref != branch && !(ref ==~ /^[0-9a-fA-F]{40}$/))) {
-        error "GIT_REF must be ${branch} or a full 40-character commit SHA"
-    }
-    return ref
 }
 
 // The user fraction of a staged rollout: required for inProgress on a track, greater than 0 and less than 1, and

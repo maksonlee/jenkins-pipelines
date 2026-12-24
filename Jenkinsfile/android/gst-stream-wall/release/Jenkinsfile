@@ -29,7 +29,7 @@ pipeline {
                 stage('Resolve release') {
                     steps {
                         script {
-                            def gitRef = playRelease.gitRef(params.GIT_REF, 'main')
+                            def gitRef = checkoutReleaseCommit.gitRef(params.GIT_REF, 'main')
                             def versionCode = params.VERSION_CODE?.trim()
                             def versionName = params.VERSION_NAME?.trim()
                             if (!versionCode || !(versionCode ==~ /^[0-9]+$/) ||

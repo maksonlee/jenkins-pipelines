@@ -78,8 +78,8 @@ writes `run.json` and `summary.md` and archives everything as `ci-evidence.tar.g
 `deviceRunner` adds a device stage, which:
 
 - checks the APK hashes;
-- starts the prepared CI emulator `ci-api34` (Android 34 AOSP, Pixel 2) on the owner's Windows PC with
-  `win-emulator` (`~/.local/bin` on the agent; the owner's decision of 2026-12-07). `win-emulator` loads its saved
+- starts the prepared CI emulator `ci-api34` (Android 34 AOSP, Pixel 2) on the owner's Windows PC, which has run
+  the CI emulators since 2026-12-07, with `win-emulator` (`~/.local/bin` on the agent). `win-emulator` loads its saved
   state read-only, so it is booted in seconds and keeps nothing a build installed or changed. It renders on the
   PC's GPU, and this host reaches it through an SSH tunnel as `127.0.0.1:<port>` on its own ADB server. Where the
   PC has no prepared AVD of that name, the stage creates a disposable emulator of the same kind,
