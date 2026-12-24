@@ -12,8 +12,12 @@ def config(Map cfg, String step) {
             coverageFloor   : (backend.coverageFloor ?: 0).toString(),
             postgresDatabase: (backend.postgresDatabase ?: '') as String
         ] : null,
-        tracks               : (cfg.tracks ?: ['internal', 'alpha', 'beta', 'production']) as List
+        tracks               : (cfg.tracks ?: ['internal', 'alpha', 'beta', 'production']) as List,
+        // Send the store listing in android/app/src/main/play/listings with each release, and offer
+        // PLAY_TRACK=store-listing to publish it alone. Without it a release sends no listing.
+        publishListingsWithRelease: cfg.publishListingsWithRelease == true
     ]
+    config.metadataOperations = config.publishListingsWithRelease ? ['store-listing'] : []
     if (!(config.repo ==~ /^[A-Za-z0-9._-]+$/)) {
         error "${step}: invalid repo '${config.repo}'"
     }
@@ -118,11 +122,6 @@ def resolveVersion() {
 // Load <language>/<track>.txt or <language>/default.txt for every release-notes language into
 // .play-release-notes.json. Fails when no language has notes.
 def loadReleaseNotes(String track) {
-    if (fileExists("${env.PLAY_METADATA_ROOT}/listings")) {
-        echo "PLAY_LISTINGS_ROOT=${env.PLAY_METADATA_ROOT}/listings"
-    } else {
-        echo "No Google Play listing metadata found at ${env.PLAY_METADATA_ROOT}/listings"
-    }
     def releaseNotesRoot = "${env.PLAY_METADATA_ROOT}/release-notes"
     def releaseNotesByLanguage = [:]
     def releaseNoteSources = []
@@ -163,6 +162,16 @@ find "${RELEASE_NOTES_ROOT}" -mindepth 1 -maxdepth 1 -type d -printf '%f\\n' | s
         text: groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(releaseNotesByLanguage)) + '\n')
     echo "PLAY_RELEASE_NOTES_LANGUAGES=${releaseNotesByLanguage.keySet().toList().sort().join(',')}"
     echo "PLAY_RELEASE_NOTES_SOURCES=${releaseNoteSources.join(',')}"
+}
+
+// A project that sends its store listing with releases must keep one; the approval names it.
+def checkStoreListing(Map config) {
+    def listings = "${env.PLAY_METADATA_ROOT}/listings"
+    if (config.publishListingsWithRelease && !fileExists(listings)) {
+        error "publishListingsWithRelease needs the Google Play store listing in ${listings}"
+    }
+    echo config.publishListingsWithRelease ? "The release also sends the store listing in ${listings}" :
+        'The release sends no store listing'
 }
 
 // Repository-root Python tests only when the project configures backendTests; otherwise only the optional
@@ -308,8 +317,8 @@ sha256sum -- "${aab_files[0]}" | cut -d' ' -f1
     return output
 }
 
-// Version preflight and upload of the single built AAB with the notes loadReleaseNotes wrote and the project's
-// store listing. Call it only after the approval input.
+// Version preflight and upload of the single built AAB with the notes loadReleaseNotes wrote and, when
+// release.metadataRoot is set, the store listing under it. Call it only after the approval input.
 def playPublish(Map release) {
     playUpload(
         aabGlob: env.FLUTTER_ARTIFACTS,
@@ -320,6 +329,6 @@ def playPublish(Map release) {
         releaseStatus: release.releaseStatus,
         rolloutFraction: release.rolloutFraction,
         expectedSha256: release.expectedSha256,
-        metadataRoot: env.PLAY_METADATA_ROOT
+        metadataRoot: release.metadataRoot ?: ''
     )
 }

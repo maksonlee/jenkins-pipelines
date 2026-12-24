@@ -83,39 +83,47 @@ class JobDefinitionTest(unittest.TestCase):
         self.assertIn("publishListingsWithRelease: true", release)
         self.assertNotIn("verifyInternalUpdate", release)
 
-    def test_bluetoothfinder_releases_to_internal_by_default_or_to_alpha(self):
+    def test_bluetoothfinder_releases_to_internal_by_default_alpha_or_production(self):
         release = (ROOT / "Jenkinsfile/android/bluetoothfinder/release/Jenkinsfile").read_text(encoding="utf-8")
         self.assertIn("branch: '2.x'", release)
-        self.assertIn("tracks: ['internal', 'alpha']", release)
+        self.assertIn("tracks: ['internal', 'alpha', 'production']", release)
         self.assertIn("publishListingsWithRelease: true", release)
 
-    def test_taiwan_weather_releases_to_internal_by_default_or_to_alpha(self):
+    def test_taiwan_weather_releases_to_internal_by_default_alpha_or_production(self):
         release = (ROOT / "Jenkinsfile/android/taiwan-weather/release/Jenkinsfile").read_text(encoding="utf-8")
         self.assertIn("packageName: 'com.maksonlee.taiwanweather'", release)
-        self.assertIn("tracks: ['internal', 'alpha']", release)
-        self.assertIn("releaseStatuses: ['draft', 'completed']", release)
+        self.assertIn("tracks: ['internal', 'alpha', 'production']", release)
+        self.assertIn("releaseStatuses: ['draft', 'completed', 'inProgress']", release)
         self.assertIn("verifyUploadCertificate: true", release)
         self.assertIn("publishListingsWithRelease: true", release)
         self.assertIn("forbiddenAabEntry: '^base/assets/v1/'", release)
         self.assertNotIn("verifyInternalUpdate", release)
         self.assertNotIn("updateInternalDescriptions", release)
 
-    def test_float_level_releases_to_internal_by_default_or_to_alpha(self):
+    def test_float_level_releases_to_internal_by_default_alpha_or_production(self):
         release = (ROOT / "Jenkinsfile/android/float-level/release/Jenkinsfile").read_text(encoding="utf-8")
         self.assertIn("packageName: 'com.maksonlee.floatinglevel'", release)
-        self.assertIn("tracks: ['internal', 'alpha']", release)
+        self.assertIn("tracks: ['internal', 'alpha', 'production']", release)
         self.assertIn("publishListingsWithRelease: true", release)
 
-    def test_headshot_maker_releases_to_internal_by_default_or_to_alpha(self):
+    def test_headshot_maker_releases_to_internal_by_default_alpha_or_production(self):
         release = (ROOT / "Jenkinsfile/android/headshot-maker-android/release/Jenkinsfile").read_text(encoding="utf-8")
         self.assertIn("packageName: 'com.maksonlee.headshotmaker'", release)
-        self.assertIn("tracks: ['internal', 'alpha']", release)
+        self.assertIn("tracks: ['internal', 'alpha', 'production']", release)
         self.assertIn("publishListingsWithRelease: true", release)
 
-    def test_learn_go_publishes_its_store_listing_with_alpha_or_production(self):
+    def test_learn_go_publishes_its_store_listing_with_alpha_by_default_internal_or_production(self):
         release = (ROOT / "Jenkinsfile/android/learn-go-board-game/release/Jenkinsfile").read_text(encoding="utf-8")
-        self.assertIn("tracks: ['alpha', 'production']", release)
+        self.assertIn("tracks: ['alpha', 'internal', 'production']", release)
+        self.assertIn("releaseStatuses: ['completed', 'draft', 'inProgress']", release)
         self.assertIn("publishListingsWithRelease: true", release)
+
+    def test_flutter_releases_keep_sending_their_store_listing_explicitly(self):
+        for jenkinsfile in sorted((ROOT / "Jenkinsfile/flutter").glob("*/release/Jenkinsfile")):
+            with self.subTest(jenkinsfile.parts[-3]):
+                text = jenkinsfile.read_text(encoding="utf-8")
+                self.assertIn("flutterRelease(", text)
+                self.assertIn("publishListingsWithRelease: true", text)
 
     def test_a_jenkinsfile_that_uses_the_library_loads_it(self):
         # groovyc cannot see this: an unloaded step only fails in Jenkins, as "No such property".

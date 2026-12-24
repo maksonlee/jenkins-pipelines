@@ -1,70 +1,142 @@
-"""Replace a published app's store listing text, phone screenshots and contact details in one reviewed edit.
+"""Replace a published app's store listing with the one kept beside its code, in one reviewed edit outside any release.
 
-`plan METADATA_ROOT` prints the approved plan: under METADATA_ROOT, `listings/<language>/` holds `title.txt`,
-`short-description.txt`, `full-description.txt` and two to eight RGB PNGs in `graphics/phone-screenshots/`, taken in
-file name order, and `contact-email.txt` and an optional `contact-website.txt` hold the contact details.
+The layout is the one a release upload reads (play_upload.py). Under METADATA_ROOT, `listings/<language>/` holds one
+language: `title.txt`, `short-description.txt` and `full-description.txt` (all three or none) and image sets in
+`graphics/<type>/`, taken in file name order. `contact-email.txt`, `contact-phone.txt`, `contact-website.txt` and
+`default-language.txt` hold the app details. Whatever the directory does not hold stays as Google Play has it.
+
+`plan METADATA_ROOT` prints the approved plan: the text, the SHA-256 and content type of every image and the details.
+
+`summary PLAN_JSON` prints one line that names the languages, parts and app details of a plan, for the approval.
 
 `apply SERVICE_JSON PACKAGE METADATA_ROOT PLAN_SHA256` refuses files that differ from the approved plan. In one edit
-it writes the listing text of the plan's languages, replaces each phone screenshot set that differs, and patches the
-contact details that differ. It checks the edit, that no track's releases changed and that the icon, the feature
-graphic and every other language stayed as they were, then commits, sending the changes for review, and reads them
-back from a fresh edit. An edit that would change nothing is discarded.
+it writes the listing text that differs, replaces each image set that differs and patches the app details that
+differ. It checks the edit, that no track's releases changed and that every other image set and language stayed as it
+was, then commits, sending the changes for review, and reads them back from a fresh edit. An edit that would change
+nothing is discarded.
 """
 
 import hashlib
 import json
 import pathlib
 import re
+import struct
 import sys
 
 import play_api
 from play_default_listing import commit_edit, discard_edit, inside, open_edit, safe_api_error
-from play_draft_listing import digest, png_asset
-from play_upload import canonical_release, listing_text, read_required_text
+from play_draft_listing import digest
+from play_upload import DETAIL_FILES, IMAGE_TYPES, canonical_release, listing_text, read_required_text
 
 
 SUBMIT_QUERY = '?changesInReviewBehavior=ERROR_IF_IN_REVIEW'
-KEPT_IMAGE_TYPES = ('icon', 'featureGraphic')
+IMAGE_TYPE_NAMES = tuple(dict.fromkeys(IMAGE_TYPES.values()))
+SINGLE_IMAGE_TYPES = ('icon', 'featureGraphic', 'tvBanner')
+FIXED_PNG_SIZES = {'icon': (512, 512), 'featureGraphic': (1024, 500)}
 LANGUAGE = re.compile(r'[a-z]{2,3}(?:-[A-Z]{2})?')
+IMAGE_SUFFIXES = ('.png', '.jpg', '.jpeg')
+
+
+def image_asset(path: pathlib.Path, root: pathlib.Path, image_type: str) -> dict:
+    data = path.read_bytes()
+    if data[:16] == b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' and len(data) >= 24:
+        content_type = 'image/png'
+        size = struct.unpack('>II', data[16:24])
+        if image_type in FIXED_PNG_SIZES and size != FIXED_PNG_SIZES[image_type]:
+            width, height = FIXED_PNG_SIZES[image_type]
+            raise SystemExit(f'The {image_type} must be {width} by {height} pixels: {path.name}')
+    elif data[:3] == b'\xff\xd8\xff':
+        content_type = 'image/jpeg'
+        if image_type == 'icon':
+            raise SystemExit(f'The icon must be a PNG image: {path.name}')
+    else:
+        raise SystemExit(f'Expected a PNG or JPEG image: {path.name}')
+    return {'file': path.relative_to(root).as_posix(), 'sha256': digest(data), 'contentType': content_type}
+
+
+def image_sets(root: pathlib.Path, directory: pathlib.Path) -> dict:
+    language = directory.name
+    sets = {}
+    for local_name, image_type in IMAGE_TYPES.items():
+        folder = inside(root, directory / 'graphics' / local_name)
+        if not folder.is_dir():
+            continue
+        paths = sorted(p for p in folder.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES)
+        if not paths:
+            continue
+        if image_type in sets:
+            raise SystemExit(f'Two image directories hold {image_type} for {language}')
+        assets = [image_asset(inside(root, path), root, image_type) for path in paths]
+        if image_type in SINGLE_IMAGE_TYPES and len(assets) != 1:
+            raise SystemExit(f'Expected one {image_type} image for {language}')
+        if image_type == 'phoneScreenshots' and not 2 <= len(assets) <= 8:
+            raise SystemExit(f'Expected 2 to 8 phone screenshots for {language}')
+        if len(assets) > 8:
+            raise SystemExit(f'Expected at most 8 {image_type} images for {language}')
+        if len({asset['sha256'] for asset in assets}) != len(assets):
+            raise SystemExit(f'Duplicate {image_type} image for {language}')
+        sets[image_type] = assets
+    return sets
+
+
+def app_details(root: pathlib.Path) -> dict:
+    details = {}
+    for name, field in DETAIL_FILES:
+        path = root / name
+        if not path.exists() and not path.is_symlink():
+            continue
+        value = read_required_text(inside(root, path))
+        if '\n' in value:
+            raise SystemExit(f'{name} must hold one line')
+        details[field] = value
+    if 'contactEmail' in details and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', details['contactEmail']):
+        raise SystemExit('contact-email.txt must hold one public support email')
+    if 'contactWebsite' in details and not re.fullmatch(r'https://[^\s/]+(?:/\S*)?', details['contactWebsite']):
+        raise SystemExit('contact-website.txt must hold one https URL')
+    if 'defaultLanguage' in details and not LANGUAGE.fullmatch(details['defaultLanguage']):
+        raise SystemExit('default-language.txt must hold one Play listing language')
+    return details
 
 
 def plan(root: pathlib.Path) -> dict:
     root = root.resolve()
-    email = read_required_text(inside(root, root / 'contact-email.txt'))
-    if not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email):
-        raise SystemExit('A public support email is required in contact-email.txt')
-    details = {'contactEmail': email}
-    website = root / 'contact-website.txt'
-    if website.exists():
-        url = read_required_text(inside(root, website))
-        if not re.fullmatch(r'https://[^\s/]+(?:/\S*)?', url):
-            raise SystemExit('contact-website.txt must hold one https URL')
-        details['contactWebsite'] = url
+    details = app_details(root)
     listings_root = inside(root, root / 'listings')
     languages = sorted(path for path in listings_root.iterdir() if path.is_dir()) if listings_root.is_dir() else []
-    if not languages:
-        raise SystemExit('No store listing language under listings/')
-    listings, screenshots = {}, {}
+    listings, images = {}, {}
     for directory in languages:
         language = inside(root, directory).name
         if not LANGUAGE.fullmatch(language):
             raise SystemExit(f'Not a Play listing language: {language}')
-        listing = listing_text(directory)
-        if not listing or len(listing['title']) > 30:
-            raise SystemExit(f'Complete listing text with a title of at most 30 characters is required for {language}')
-        listings[language] = listing
-        paths = sorted(inside(root, directory / 'graphics' / 'phone-screenshots').glob('*.png'))
-        if not 2 <= len(paths) <= 8:
-            raise SystemExit(f'Expected 2 to 8 phone screenshots for {language}')
-        assets = [png_asset(inside(root, path), root, 'phoneScreenshots') for path in paths]
-        if len({asset['sha256'] for asset in assets}) != len(assets):
-            raise SystemExit(f'Duplicate phone screenshot for {language}')
-        screenshots[language] = assets
-    return {'details': details, 'listings': listings, 'phoneScreenshots': screenshots}
+        text = listing_text(directory)
+        if text and len(text['title']) > 30:
+            raise SystemExit(f'The title for {language} exceeds 30 characters')
+        sets = image_sets(root, directory)
+        if not text and not sets:
+            raise SystemExit(f'No listing text or images for {language}')
+        if text:
+            listings[language] = text
+        if sets:
+            images[language] = sets
+    if not listings and not images and not details:
+        raise SystemExit('No store listing under listings/ and no app details')
+    return {'details': details, 'listings': listings, 'images': images}
 
 
 def plan_bytes(root: pathlib.Path) -> bytes:
     return (json.dumps(plan(root), ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode('utf-8')
+
+
+def summary(approved: dict) -> str:
+    parts = []
+    for language in sorted(set(approved['listings']) | set(approved['images'])):
+        names = ['text'] if language in approved['listings'] else []
+        for image_type, assets in sorted(approved['images'].get(language, {}).items()):
+            names.append(image_type if image_type in SINGLE_IMAGE_TYPES else f'{image_type} ({len(assets)})')
+        parts.append(f'{language}: {", ".join(names)}')
+    if approved['details']:
+        parts.append(f'app details: {", ".join(sorted(approved["details"]))}')
+    return '; '.join(parts)
 
 
 def track_snapshot(token: str, edit_url: str) -> str:
@@ -83,7 +155,7 @@ def state(token: str, edit_url: str) -> dict:
         raise SystemExit('Google Play returned more than one listing for a language')
     images = {}
     for language in sorted(listings):
-        for image_type in ('phoneScreenshots', *KEPT_IMAGE_TYPES):
+        for image_type in IMAGE_TYPE_NAMES:
             url = edit_url + f'/listings/{play_api.quote(language)}/{image_type}'
             rows = play_api.request_json('GET', url, token=token).get('images', [])
             images[f'{language}/{image_type}'] = [play_api.sha256_hex(row.get('sha256') or '') for row in rows]
@@ -94,11 +166,12 @@ def expected_state(before: dict, approved: dict) -> dict:
     listings = dict(before['listings'])
     for language, listing in approved['listings'].items():
         listings[language] = {**listings.get(language, {'language': language}), **listing}
-    images = dict(before['images'])
-    for language, assets in approved['phoneScreenshots'].items():
-        images[f'{language}/phoneScreenshots'] = [asset['sha256'] for asset in assets]
-        for image_type in KEPT_IMAGE_TYPES:
-            images.setdefault(f'{language}/{image_type}', [])
+    images = {}
+    for language in listings:
+        for image_type in IMAGE_TYPE_NAMES:
+            key = f'{language}/{image_type}'
+            planned = approved['images'].get(language, {}).get(image_type)
+            images[key] = [asset['sha256'] for asset in planned] if planned else before['images'].get(key, [])
     return {'details': {**before['details'], **approved['details']}, 'listings': listings, 'images': images}
 
 
@@ -116,24 +189,25 @@ def apply_changes(token: str, edit_url: str, upload_edit_url: str, root: pathlib
         if patch:
             play_api.request_json('PATCH', url, token=token, data=patch)
             changes.append(f'{language} {", ".join(sorted(patch))}')
-    for language, assets in approved['phoneScreenshots'].items():
-        hashes = [asset['sha256'] for asset in assets]
-        current = before['images'].get(f'{language}/phoneScreenshots', [])
-        if current == hashes:
-            continue
-        path = f'/listings/{play_api.quote(language)}/phoneScreenshots'
-        if current:
-            play_api.request_json('DELETE', edit_url + path, token=token)
-        for asset in assets:
-            data = inside(root, root / asset['file']).read_bytes()
-            if digest(data) != asset['sha256']:
-                raise SystemExit(f'Image changed after approval: {asset["file"]}')
-            uploaded = play_api.request_json('POST', upload_edit_url + path + '?uploadType=media',
-                                             token=token, data=data, content_type='image/png')
-            returned = uploaded.get('image', {}).get('sha256')
-            if not returned or play_api.sha256_hex(returned) != asset['sha256']:
-                raise SystemExit(f'Play did not confirm the SHA-256 of {asset["file"]}')
-        changes.append(f'{language} phone screenshots ({len(assets)})')
+    for language, sets in approved['images'].items():
+        for image_type, assets in sets.items():
+            hashes = [asset['sha256'] for asset in assets]
+            current = before['images'].get(f'{language}/{image_type}', [])
+            if current == hashes:
+                continue
+            path = f'/listings/{play_api.quote(language)}/{image_type}'
+            if current:
+                play_api.request_json('DELETE', edit_url + path, token=token)
+            for asset in assets:
+                data = inside(root, root / asset['file']).read_bytes()
+                if digest(data) != asset['sha256']:
+                    raise SystemExit(f'Image changed after approval: {asset["file"]}')
+                uploaded = play_api.request_json('POST', upload_edit_url + path + '?uploadType=media',
+                                                 token=token, data=data, content_type=asset['contentType'])
+                returned = uploaded.get('image', {}).get('sha256')
+                if not returned or play_api.sha256_hex(returned) != asset['sha256']:
+                    raise SystemExit(f'Play did not confirm the SHA-256 of {asset["file"]}')
+            changes.append(f'{language} {image_type} ({len(assets)})')
     patch = {key: value for key, value in approved['details'].items() if before['details'].get(key) != value}
     if patch:
         play_api.request_json('PATCH', edit_url + '/details', token=token, data=patch)
@@ -165,6 +239,9 @@ def run(service_path: str, package: str, root: pathlib.Path, approved_digest: st
     try:
         before = state(token, edit_url)
         tracks = track_snapshot(token, edit_url)
+        added = sorted(set(approved['images']) - set(before['listings']) - set(approved['listings']))
+        if added:
+            raise SystemExit(f'Listing text is required to add a language to Google Play: {", ".join(added)}')
         expected = expected_state(before, approved)
         changes = apply_changes(token, edit_url, play_api.upload_url(package) + edit_path, root, before, approved)
         verify(token, edit_url, expected, tracks, 'edit')
@@ -186,16 +263,18 @@ def run(service_path: str, package: str, root: pathlib.Path, approved_digest: st
         verify(token, read_url, expected, tracks, 'readback')
     finally:
         discard_edit(token, read_url)
-    print(f'Play store listing readback verified: {", ".join(approved["listings"])}, '
-          f'listing plan SHA-256 {approved_digest}.')
+    print(f'Play store listing readback verified: {summary(approved)}; listing plan SHA-256 {approved_digest}.')
 
 
 def main(argv: list[str]) -> None:
     if len(argv) == 2 and argv[0] == 'plan':
         sys.stdout.buffer.write(plan_bytes(pathlib.Path(argv[1])))
         return
+    if len(argv) == 2 and argv[0] == 'summary':
+        print(summary(json.loads(pathlib.Path(argv[1]).read_text(encoding='utf-8'))))
+        return
     if len(argv) != 5 or argv[0] != 'apply':
-        raise SystemExit('Use plan METADATA_ROOT or apply SERVICE_JSON PACKAGE METADATA_ROOT PLAN_SHA256')
+        raise SystemExit('Use plan METADATA_ROOT, summary PLAN_JSON or apply SERVICE_JSON PACKAGE METADATA_ROOT PLAN_SHA256')
     _, service_path, package, metadata_root, approved_digest = argv
     try:
         run(service_path, package, pathlib.Path(metadata_root), approved_digest)

@@ -309,7 +309,7 @@ them (`@Library('jenkins-shared-lib') _` at the top):
 | `checkoutReleaseCommit(repo:, branch:, gitRef:)` | Clones the project into `source` and checks out the branch tip or a full SHA already on the branch; returns the commit. Every manual release and deploy job with its own Jenkinsfile uses it. |
 | `jsonField(file, key)` | One field of a JSON file as text (this Jenkins has no `readJSON`). Check the value with a regex before using it. |
 | `androidBundle.verify(aab:, packageName:, ...)` | `verify-aab.sh` with the pinned bundletool; returns the version, signer and SHA-256 of the bundle. Used by `androidRelease`, veil-android and termstay. |
-| `playUpload(...)` | The version preflight and the one-edit upload with the tools in `resources/play`; the only place those jobs read the Play service account, always after the approval. Used by `flutterRelease`, `androidRelease` and veil-android, whose listing mode also uses its `planStoreListing` and `storeListing` (`play_store_listing.py`). |
+| `playUpload(...)` | The version preflight and the one-edit upload with the tools in `resources/play`; the only place those jobs read the Play service account, always after the approval. Used by `flutterRelease`, `androidRelease` and veil-android. Its `planStoreListing`, `storeListingSummary` and `storeListing` (`play_store_listing.py`) serve the `store-listing` operation of `androidRelease` and `flutterRelease` and veil-android's listing mode. |
 | `gradleRelease(task, cfg)` | Gradle in a build image with the Android cache; also used without signing by the gst-stream-wall and veil-android jobs. |
 
 Left separate on purpose: the `web/<repo>/ci` jobs and the gst-stream-wall, veil-android and termstay CI jobs
@@ -334,8 +334,9 @@ release formats and origin helpers.
   - release: stage timeouts plus a 60-minute approval timeout, so that a forgotten input does not hold the
     agent's only executor; keeps 50 builds with artifacts for 20.
 - Release: `GIT_REF` is the release branch or a full commit SHA contained in it. Every Google Play write waits for a
-  manual input that names the commit, version, AAB SHA-256, track and status. Play credentials are read only after
-  that input.
+  manual input that names the commit, version, AAB SHA-256, track and status (and the fraction of a staged
+  rollout); a listing-only operation names the commit and the SHA-256 of its listing plan instead. Play credentials
+  are read only after that input.
 
 ## Creating jobs
 

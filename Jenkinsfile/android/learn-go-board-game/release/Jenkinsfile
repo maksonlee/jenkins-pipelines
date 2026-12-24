@@ -13,9 +13,9 @@ androidRelease(
         ':app:testDebugUnitTest', ':app:lintDebug', ':app:lintRelease'
     ],
     // alpha (closed testing) stays the default. production was added on 2026-12-01 for the first public
-    // release. No staged rollout is offered here: upload it as draft and roll it out in the Play Console.
-    tracks: ['alpha', 'production'],
-    releaseStatuses: ['completed', 'draft'],
+    // release. inProgress with PLAY_ROLLOUT_FRACTION is a staged rollout.
+    tracks: ['alpha', 'internal', 'production'],
+    releaseStatuses: ['completed', 'draft', 'inProgress'],
     publishListingsWithRelease: true,
     approvalNote: 'Check the Play Console first: an upload replaces a release that is still in review, ' +
         'and this job cannot detect or refuse that.'

@@ -3,5 +3,7 @@
 // Google Play release for maksonlee/share-notes.
 flutterRelease(
     repo: 'share-notes',
-    branch: 'master'
+    branch: 'master',
+    // Each release has also uploaded the store listing from the same commit; keep that behavior explicit.
+    publishListingsWithRelease: true
 )

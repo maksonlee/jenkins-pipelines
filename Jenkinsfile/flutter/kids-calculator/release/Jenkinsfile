@@ -2,5 +2,7 @@
 
 // Google Play release for maksonlee/kids-calculator.
 flutterRelease(
-    repo: 'kids-calculator'
+    repo: 'kids-calculator',
+    // Each release has also uploaded the store listing from the same commit; keep that behavior explicit.
+    publishListingsWithRelease: true
 )

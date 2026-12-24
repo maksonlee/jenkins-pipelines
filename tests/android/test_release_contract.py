@@ -143,6 +143,77 @@ class AndroidReleaseContractTest(unittest.TestCase):
         self.assertIn('"PLAY_METADATA_ROOT=${cfg.metadataRoot ?: \'\'}"', UPLOAD)
         self.assertNotIn("githubPush", STEP)
 
+    def test_standard_native_releases_offer_internal_alpha_and_production_with_staged_rollout(self):
+        self.assertIn("(cfg.tracks ?: ['internal', 'alpha', 'production']) as List", STEP)
+        self.assertIn("(cfg.releaseStatuses ?: ['completed', 'draft', 'inProgress']) as List", STEP)
+        # The guarded Internal modes stay on the Internal track with their own statuses.
+        guarded = {"ijing-learning", "chinese-almanac", "phone-activity-observer"}
+        checked = set()
+        for jenkinsfile in sorted((ROOT / "Jenkinsfile/android").glob("*/release/Jenkinsfile")):
+            text = jenkinsfile.read_text(encoding="utf-8")
+            if "androidRelease(" not in text:
+                continue
+            project = jenkinsfile.parts[-3]
+
+            def listed(name, default):
+                match = re.search(name + r": \[([^\]]*)\]", text)
+                return re.findall(r"'([^']+)'", match.group(1)) if match else default
+
+            tracks = listed("tracks", ["internal", "alpha", "production"])
+            statuses = listed("releaseStatuses", ["completed", "draft", "inProgress"])
+            if project in guarded:
+                self.assertEqual(tracks, ["internal"], project)
+                self.assertNotIn("inProgress", statuses, project)
+            else:
+                self.assertTrue({"internal", "alpha", "production"} <= set(tracks), project)
+                self.assertIn("inProgress", statuses, project)
+            checked.add(project)
+        self.assertEqual(len(checked), 11)
+
+    def test_staged_rollout_fraction_is_validated_named_and_passed_to_the_upload(self):
+        self.assertIn("string(name: 'PLAY_ROLLOUT_FRACTION', defaultValue: '', trim: true,", STEP)
+        resolve = STEP[STEP.index("stage('Resolve release')"):STEP.index("stage('Fetch code')")]
+        self.assertIn("def stagedRollout = params.PLAY_TRACK in config.tracks && params.PLAY_RELEASE_STATUS == 'inProgress'",
+                      resolve)
+        self.assertIn("if (stagedRollout && (!(fraction ==~ /^0?\\.[0-9]+$/) || fraction.toBigDecimal() <= 0)) {", resolve)
+        self.assertIn("if (!stagedRollout && fraction) {", resolve)
+        approval = STEP[STEP.index("stage('Approve Google Play upload')"):STEP.index("stage('Publish to Google Play')")]
+        self.assertIn("""(params.PLAY_RELEASE_STATUS == 'inProgress' ? " at ${params.PLAY_ROLLOUT_FRACTION?.trim()}" : '')""",
+                      approval)
+        publish = STEP[STEP.index("stage('Publish to Google Play')"):]
+        self.assertIn("rolloutFraction: params.PLAY_ROLLOUT_FRACTION?.trim() ?: ''", publish)
+        self.assertIn("if (!(status in ['completed', 'draft', 'inProgress'])) {", STEP)
+        # An existing Internal release named for a Default listing operation is still draft or completed.
+        self.assertIn("unsupported Default listing release status", STEP)
+
+    def test_store_listing_operation_plans_builds_nothing_and_applies_only_after_its_approval(self):
+        self.assertIn("config.storeListingOperation = config.publishListingsWithRelease && !config.verifyInternalDraft &&\n"
+                      "        !config.verifyInternalUpdate && !config.saveDefaultListing", STEP)
+        self.assertIn("(config.storeListingOperation ? ['store-listing'] : [])", STEP)
+        for stage in ("Test, lint, build & sign AAB", "Verify AAB"):
+            start = STEP.index(f"stage('{stage}')")
+            self.assertIn("when { expression { params.PLAY_TRACK in config.tracks } }", STEP[start:start + 150], stage)
+        plan = STEP.index("stage('Plan Play store listing')")
+        approve = STEP.index("stage('Approve Play store listing')")
+        update = STEP.index("stage('Update Play store listing')")
+        self.assertLess(plan, approve)
+        self.assertLess(approve, update)
+        planning = STEP[plan:STEP.index("stage('Verify Play Data safety declaration')")]
+        self.assertIn("when { expression { params.PLAY_TRACK == 'store-listing' } }", planning)
+        self.assertIn('playUpload.planStoreListing(\n                                    metadataRoot: "${config.module}/src/main/play")',
+                      planning)
+        self.assertIn("archiveArtifacts artifacts: '.ci/play/store-listing-plan.json'", planning)
+        approval = STEP[approve:update]
+        self.assertNotIn("agent {", approval)
+        for named in ("${config.packageName}", "${env.RELEASE_COMMIT}", "${env.PLAY_LISTING_SUMMARY}",
+                      "${env.PLAY_LISTING_PLAN_SHA256}", "input message:"):
+            self.assertIn(named, approval)
+        applying = STEP[update:STEP.index("stage('Approve Play Data safety declaration')")]
+        self.assertIn("params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'store-listing'", applying)
+        self.assertIn("unstash 'android-store-listing'", applying)
+        self.assertIn("planSha256: env.PLAY_LISTING_PLAN_SHA256", applying)
+        self.assertEqual(STEP.count("playUpload.storeListing("), 1)
+
     def test_resolve_commit_requires_branch_history_clean_tree_and_no_forbidden_paths(self):
         self.git("init", "--quiet", "-b", "main")
         self.git("commit", "--quiet", "--allow-empty", "-m", "Release")

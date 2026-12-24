@@ -2,5 +2,7 @@
 
 // Google Play release for maksonlee/classic-calculator.
 flutterRelease(
-    repo: 'classic-calculator'
+    repo: 'classic-calculator',
+    // Each release has also uploaded the store listing from the same commit; keep that behavior explicit.
+    publishListingsWithRelease: true
 )

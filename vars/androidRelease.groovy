@@ -9,7 +9,10 @@
 // upload key at upload time, as before. Only with PUBLISH_TO_PLAY and after a manual input naming the exact commit,
 // version, SHA-256, signer, track and status does it read the Play service account and upload that same verified
 // AAB with the shared Play tools in resources/play (one edit: bundle, release notes and, when the project opts in,
-// its store listing). Gradle Play Publisher is not used. See docs/android.md.
+// its store listing). inProgress with PLAY_ROLLOUT_FRACTION is a staged rollout. A project that publishes its store
+// listing with releases, outside the guarded Internal modes, also offers PLAY_TRACK=store-listing: that store
+// listing alone, from the selected commit, in its own reviewed edit. Gradle Play Publisher is not used. See
+// docs/android.md.
 
 def call(Map cfg) {
     def config = androidReleaseConfig(cfg)
@@ -32,14 +35,18 @@ def call(Map cfg) {
             booleanParam(name: 'PUBLISH_TO_PLAY', defaultValue: false,
                 description: config.updateDraftListing || config.saveDefaultListing ?
                     'Apply the selected Play operation after manual approval' :
-                    'Upload the verified AAB to Google Play after a manual approval')
+                    config.metadataOperations ?
+                        'Upload the verified AAB, or apply the selected Play operation, after a manual approval' :
+                        'Upload the verified AAB to Google Play after a manual approval')
             choice(name: 'PLAY_TRACK', choices: config.tracks + config.metadataOperations,
                 description: config.metadataOperations ? 'Google Play track or project metadata operation' :
                     'Google Play API track ID')
             choice(name: 'PLAY_RELEASE_STATUS', choices: config.releaseStatuses,
                 description: config.defaultListingStatuses ?
                     'New bundle release status. Default listing approval asks for the existing Internal release status.' :
-                    'Google Play release status')
+                    'Google Play release status; inProgress is a staged rollout')
+            string(name: 'PLAY_ROLLOUT_FRACTION', defaultValue: '', trim: true,
+                description: 'Only for inProgress: the user fraction, greater than 0 and less than 1, for example 0.05')
         }
 
         stages {
@@ -63,6 +70,14 @@ def call(Map cfg) {
                                 if (config.verifyInternalUpdate && params.PUBLISH_TO_PLAY && params.PLAY_TRACK in config.tracks &&
                                     params.PLAY_RELEASE_STATUS != 'completed') {
                                     error 'A verified Internal update requires PLAY_RELEASE_STATUS=completed'
+                                }
+                                def fraction = params.PLAY_ROLLOUT_FRACTION?.trim() ?: ''
+                                def stagedRollout = params.PLAY_TRACK in config.tracks && params.PLAY_RELEASE_STATUS == 'inProgress'
+                                if (stagedRollout && (!(fraction ==~ /^0?\.[0-9]+$/) || fraction.toBigDecimal() <= 0)) {
+                                    error 'PLAY_ROLLOUT_FRACTION must be greater than 0 and less than 1 for inProgress'
+                                }
+                                if (!stagedRollout && fraction) {
+                                    error 'PLAY_ROLLOUT_FRACTION is only used with PLAY_RELEASE_STATUS=inProgress on a track'
                                 }
                                 env.GIT_REF = gitRef
                             }
@@ -166,6 +181,20 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                         }
                     }
 
+                    stage('Plan Play store listing') {
+                        when { expression { params.PLAY_TRACK == 'store-listing' } }
+                        steps {
+                            script {
+                                env.PLAY_LISTING_PLAN_SHA256 = playUpload.planStoreListing(
+                                    metadataRoot: "${config.module}/src/main/play")
+                                env.PLAY_LISTING_SUMMARY = playUpload.storeListingSummary()
+                                echo "Store listing plan SHA-256 ${env.PLAY_LISTING_PLAN_SHA256}: ${env.PLAY_LISTING_SUMMARY}"
+                            }
+                            archiveArtifacts artifacts: '.ci/play/store-listing-plan.json', fingerprint: true
+                            stash name: 'android-store-listing', includes: "${config.module}/src/main/play/**"
+                        }
+                    }
+
                     stage('Verify Play Data safety declaration') {
                         when { expression { params.PLAY_TRACK == 'data-safety' } }
                         steps {
@@ -190,6 +219,7 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                             "SHA-256 ${env.RELEASE_SIGNER_SHA256}" +
                             (config.verifyUploadCertificate ? ' (matches Vault certificate_sha256)' : '') + ', to Google Play ' +
                             "${params.PLAY_TRACK} as ${params.PLAY_RELEASE_STATUS}" +
+                            (params.PLAY_RELEASE_STATUS == 'inProgress' ? " at ${params.PLAY_ROLLOUT_FRACTION?.trim()}" : '') +
                             (config.updateInternalDescriptions ? ', with the en-US and zh-TW short and full descriptions and phone screenshots from this commit?' :
                                 config.verifyInternalUpdate ? ', with the phone screenshots from this commit?' :
                                 config.publishListingsWithRelease ? ', together with the store listing from this commit?' : '?') +
@@ -259,6 +289,7 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                             versionCode: env.RELEASE_VERSION_CODE,
                             track: params.PLAY_TRACK,
                             releaseStatus: params.PLAY_RELEASE_STATUS,
+                            rolloutFraction: params.PLAY_ROLLOUT_FRACTION?.trim() ?: '',
                             expectedSha256: env.RELEASE_AAB_SHA256,
                             releaseNotesDir: "${playRoot}/release-notes",
                             metadataRoot: config.publishListingsWithRelease ? playRoot : '',
@@ -371,6 +402,33 @@ sha256sum .ci/play/listing-plan.json | cut -d ' ' -f 1
                 }
             }
 
+            stage('Approve Play store listing') {
+                when { expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'store-listing' } }
+                options { timeout(time: config.approvalTimeoutMinutes, unit: 'MINUTES') }
+                steps {
+                    input message: "Replace the Google Play store listing of ${config.packageName} with the one in " +
+                        "${config.module}/src/main/play from ${env.RELEASE_COMMIT} (${env.PLAY_LISTING_SUMMARY}), " +
+                        "listing plan SHA-256 ${env.PLAY_LISTING_PLAN_SHA256}? Only the parts that differ are written; " +
+                        'other languages, other image types and every track stay as they are. The commit sends the ' +
+                        'changes for review, stops if changes are already in review, and can also send other queued ' +
+                        'app changes for review.'
+                }
+            }
+
+            stage('Update Play store listing') {
+                agent { label 'ssh-agent-with-docker' }
+                when { beforeAgent true; expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'store-listing' } }
+                options { timeout(time: 30, unit: 'MINUTES') }
+                steps {
+                    script {
+                        deleteDir()
+                        unstash 'android-store-listing'
+                        playUpload.storeListing(packageName: config.packageName,
+                            metadataRoot: "${config.module}/src/main/play", planSha256: env.PLAY_LISTING_PLAN_SHA256)
+                    }
+                }
+            }
+
             stage('Approve Play Data safety declaration') {
                 when { expression { params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'data-safety' } }
                 options { timeout(time: config.approvalTimeoutMinutes, unit: 'MINUTES') }
@@ -420,8 +478,8 @@ def androidReleaseConfig(Map cfg) {
         passSigningProperties    : cfg.get('passSigningProperties', false) as boolean,
         verifyTasks              : (cfg.verifyTasks ?: [":${module}:testDebugUnitTest", ":${module}:lintDebug"]) as List,
         kotlinInProcess          : cfg.kotlinInProcess == true,
-        tracks                   : (cfg.tracks ?: ['internal']) as List,
-        releaseStatuses          : (cfg.releaseStatuses ?: ['completed', 'draft']) as List,
+        tracks                   : (cfg.tracks ?: ['internal', 'alpha', 'production']) as List,
+        releaseStatuses          : (cfg.releaseStatuses ?: ['completed', 'draft', 'inProgress']) as List,
         publishListingsWithRelease: cfg.publishListingsWithRelease == true,
         verifyInternalDraft      : cfg.verifyInternalDraft == true,
         verifyInitialListing     : cfg.verifyInitialListing == true,
@@ -446,8 +504,13 @@ def androidReleaseConfig(Map cfg) {
     config.publicationDir = "${module}/build/outputs/play-publication"
     config.evidence = ['*.aab', '*.aab.sha256', 'signature-verification.txt', 'release-manifest.txt', 'bundletool-validate.txt']
         .collect { "${config.releaseDir}/${it}" }.join(',')
+    // The guarded Internal modes keep their own listing operations; every other project that publishes its store
+    // listing with releases can also publish that listing alone.
+    config.storeListingOperation = config.publishListingsWithRelease && !config.verifyInternalDraft &&
+        !config.verifyInternalUpdate && !config.saveDefaultListing
     config.metadataOperations = (config.updateDraftListing ? ['listing'] : []) +
-        (config.saveDefaultListing ? ['default-listing'] : []) + (config.dataSafetyPath ? ['data-safety'] : [])
+        (config.saveDefaultListing ? ['default-listing'] : []) +
+        (config.storeListingOperation ? ['store-listing'] : []) + (config.dataSafetyPath ? ['data-safety'] : [])
 
     if (!(config.approvalNote ==~ /^[A-Za-z0-9 .,;:()\/-]{0,300}$/)) {
         error 'androidRelease: approvalNote may hold only letters, digits, spaces and basic punctuation'
@@ -480,9 +543,14 @@ def androidReleaseConfig(Map cfg) {
     if (config.replaceDefaultListingGraphics && !config.saveDefaultListing) {
         error 'androidRelease: replaceDefaultListingGraphics requires saveDefaultListing'
     }
-    (config.releaseStatuses + config.defaultListingStatuses).each { status ->
-        if (!(status in ['completed', 'draft'])) {
+    config.releaseStatuses.each { status ->
+        if (!(status in ['completed', 'draft', 'inProgress'])) {
             error "androidRelease: unsupported release status '${status}'"
+        }
+    }
+    config.defaultListingStatuses.each { status ->
+        if (!(status in ['completed', 'draft'])) {
+            error "androidRelease: unsupported Default listing release status '${status}'"
         }
     }
     if (config.verifyInternalDraft && (config.tracks != ['internal'] || config.releaseStatuses != ['draft'])) {

@@ -6,7 +6,7 @@ androidRelease(
     branch: '2.x',
     packageName: 'com.maksonlee.bluetoothfinder',
     // internal stays the default. alpha is Closed testing - Alpha, added on 2026-12-18 for the 2.5.0 redesign.
-    tracks: ['internal', 'alpha'],
+    tracks: ['internal', 'alpha', 'production'],
     // Each release has also uploaded the store listing from the same commit; keep that behavior explicit.
     publishListingsWithRelease: true
 )

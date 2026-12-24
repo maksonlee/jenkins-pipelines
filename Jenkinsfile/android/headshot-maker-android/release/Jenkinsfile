@@ -5,7 +5,7 @@ androidRelease(
     repo: 'headshot-maker-android',
     packageName: 'com.maksonlee.headshotmaker',
     // internal stays the default. alpha is Closed testing - Alpha, added on 2026-12-20 for the 1.3.0 redesign.
-    tracks: ['internal', 'alpha'],
+    tracks: ['internal', 'alpha', 'production'],
     // Each release has also uploaded the store listing from the same commit; keep that behavior explicit.
     publishListingsWithRelease: true
 )

@@ -54,6 +54,7 @@ class Play:
             '/listings/fr-FR/phoneScreenshots': {'images': [{'sha256': b64('15' * 32)}]},
         }
         self.calls = []
+        self.uploads = []
         self.edit = None
         self.commit_error = None
         self.bad_upload_hash = False
@@ -96,11 +97,13 @@ class Play:
                 next(row for row in rows if row['language'] == language).update(data)
             return {}
         if method == 'DELETE':
-            assert resource.endswith('/phoneScreenshots'), resource
+            assert resource.rsplit('/', 1)[1] in listing.IMAGE_TYPE_NAMES, resource
             self.edit[resource] = {'images': []}
             return {}
-        if method == 'POST' and resource.endswith('/phoneScreenshots?uploadType=media'):
-            assert content_type == 'image/png'
+        if method == 'POST' and resource.endswith('?uploadType=media'):
+            assert resource.removesuffix('?uploadType=media').rsplit('/', 1)[1] in listing.IMAGE_TYPE_NAMES, resource
+            assert content_type in {'image/png', 'image/jpeg'}, content_type
+            self.uploads.append((resource.removesuffix('?uploadType=media'), content_type))
             row = {'sha256': b64(listing.digest(data))}
             self.edit.setdefault(resource.removesuffix('?uploadType=media'), {'images': []})['images'].append(row)
             if self.change_release_in_edit:
@@ -134,7 +137,7 @@ class StoreListingTest(unittest.TestCase):
         (self.root / 'contact-website.txt').write_text('https://example.invalid/\n', encoding='utf-8')
         self.approved = listing.plan(self.root)
         self.digest = listing.digest(listing.plan_bytes(self.root))
-        self.play = Play([asset['sha256'] for asset in self.approved['phoneScreenshots']['zh-TW']])
+        self.play = Play([asset['sha256'] for asset in self.approved['images']['zh-TW']['phoneScreenshots']])
         for name, options in (('request_json', {'side_effect': self.play}), ('load_service', {'return_value': {}}),
                               ('access_token', {'return_value': 'fake'})):
             patcher = mock.patch.object(listing.play_api, name, **options)
@@ -155,25 +158,48 @@ class StoreListingTest(unittest.TestCase):
         self.assertEqual(sorted(self.approved['listings']), list(LANGUAGES))
         self.assertEqual(self.approved['details'], {'contactEmail': 'support@example.invalid',
                                                     'contactWebsite': 'https://example.invalid/'})
-        en = self.approved['phoneScreenshots']['en-US']
+        en = self.approved['images']['en-US']['phoneScreenshots']
         self.assertEqual([asset['file'] for asset in en],
                          [f'listings/en-US/graphics/phone-screenshots/screenshot-{i}.png' for i in range(1, 5)])
+        self.assertEqual({asset['contentType'] for asset in en}, {'image/png'})
         self.assertEqual(listing.plan_bytes(self.root), listing.plan_bytes(self.root))
+        self.assertEqual(listing.summary(self.approved),
+                         'en-US: text, phoneScreenshots (4); zh-CN: text, phoneScreenshots (4); '
+                         'zh-TW: text, phoneScreenshots (4); app details: contactEmail, contactWebsite')
 
     def test_the_plan_refuses_incomplete_or_unsafe_files(self):
         shots = self.root / 'listings/zh-CN/graphics/phone-screenshots'
         outside = self.root.parent / 'outside.png'
         outside.write_bytes(png(1080, 1920, b'outside'))
+        graphics = self.root / 'listings/en-US/graphics'
+
+        def image(folder, name, data):
+            (graphics / folder).mkdir(exist_ok=True)
+            (graphics / folder / name).write_bytes(data)
+
         cases = {
             'support email': lambda: (self.root / 'contact-email.txt').write_text('nobody', encoding='utf-8'),
             'one https URL': lambda: (self.root / 'contact-website.txt').write_text('http://x/', encoding='utf-8'),
+            'one Play listing language': lambda: (self.root / 'default-language.txt').write_text('English'),
+            'must hold one line': lambda: (self.root / 'contact-phone.txt').write_text('+1 555\n+1 556'),
             '2 to 8 phone screenshots': lambda: [p.unlink() for p in sorted(shots.glob('*.png'))[1:]],
-            'RGB PNG without alpha': lambda: (shots / 'screenshot-1.png').write_bytes(png(1080, 1920, b'with alpha', 6)),
-            'at most 30 characters': lambda: (self.root / 'listings/zh-CN/title.txt').write_text('x' * 31),
+            'PNG or JPEG image': lambda: (shots / 'screenshot-1.png').write_bytes(b'GIF89a not a png'),
+            'exceeds 30 characters': lambda: (self.root / 'listings/zh-CN/title.txt').write_text('x' * 31),
+            'Missing Play listing metadata file': lambda: (self.root / 'listings/zh-CN/title.txt').unlink(),
             'Not a Play listing language': lambda: (self.root / 'listings/../listings/xx_YY').mkdir(),
+            'No listing text or images': lambda: (self.root / 'listings/fr-FR').mkdir(),
             'leaves the approved source': lambda: (shots / 'screenshot-9.png').symlink_to(outside),
-            'Duplicate phone screenshot': lambda: (shots / 'screenshot-5.png').write_bytes(
+            'Duplicate phoneScreenshots': lambda: (shots / 'screenshot-5.png').write_bytes(
                 (shots / 'screenshot-1.png').read_bytes()),
+            'icon must be 512 by 512': lambda: image('icon', 'icon.png', png(1024, 1024, b'big', 6)),
+            'icon must be a PNG': lambda: image('icon', 'icon.jpg', b'\xff\xd8\xff jpeg icon'),
+            'Expected one icon': lambda: [image('icon', f'icon-{i}.png', png(512, 512, bytes([i]), 6)) for i in (1, 2)],
+            'featureGraphic must be 1024 by 500': lambda: image('feature-graphic', 'f.png', png(1024, 512, b'f')),
+            'Two image directories hold sevenInchScreenshots': lambda: [
+                image('seven-inch-screenshots', 'a.png', png(1200, 1920, b'a')),
+                image('tablet-screenshots', 'b.png', png(1200, 1920, b'b'))],
+            'at most 8 tenInchScreenshots': lambda: [
+                image('ten-inch-screenshots', f'{i}.png', png(1600, 2560, bytes([i]))) for i in range(9)],
         }
         for message, change in cases.items():
             with self.subTest(message), tempfile.TemporaryDirectory() as copy_dir:
@@ -197,7 +223,7 @@ class StoreListingTest(unittest.TestCase):
         self.assertEqual(rows['fr-FR'], {'language': 'fr-FR', 'title': 'Messagerie'})
         for language in LANGUAGES:
             self.assertEqual(self.screenshots(language),
-                             [asset['sha256'] for asset in self.approved['phoneScreenshots'][language]])
+                             [asset['sha256'] for asset in self.approved['images'][language]['phoneScreenshots']])
         self.assertEqual(committed['/details'], {**original['/details'], 'contactWebsite': 'https://example.invalid/'})
         for kept in ('/tracks', '/listings/en-US/icon', '/listings/en-US/featureGraphic',
                      '/listings/fr-FR/phoneScreenshots'):
@@ -259,6 +285,62 @@ class StoreListingTest(unittest.TestCase):
             self.run_listing()
         self.assertEqual(len(self.play.commits()), 1)
         self.assertIsNone(self.play.edit)
+
+    def use_graphics_only_listing(self, language='en-US'):
+        # The layout of a project that keeps only graphics: no text, no app details, JPEG screenshots.
+        shutil.rmtree(self.root)
+        graphics = self.root / 'listings' / language / 'graphics'
+        for folder, name, data in (('icon', 'icon.png', png(512, 512, b'new icon', 6)),
+                                   ('feature-graphic', 'feature.png', png(1024, 500, b'new feature')),
+                                   ('phone-screenshots', '1.jpg', b'\xff\xd8\xff first'),
+                                   ('phone-screenshots', '2.jpg', b'\xff\xd8\xff second')):
+            (graphics / folder).mkdir(parents=True, exist_ok=True)
+            (graphics / folder / name).write_bytes(data)
+        self.approved = listing.plan(self.root)
+        self.digest = listing.digest(listing.plan_bytes(self.root))
+
+    def test_a_graphics_only_listing_replaces_those_sets_and_keeps_text_and_details(self):
+        self.use_graphics_only_listing()
+        self.assertEqual(self.approved['listings'], {})
+        self.assertEqual(self.approved['details'], {})
+        self.assertEqual(listing.summary(self.approved), 'en-US: featureGraphic, icon, phoneScreenshots (2)')
+        original = copy.deepcopy(self.play.committed)
+        output = self.run_listing()
+        committed = self.play.committed
+        self.assertEqual(committed['/listings'], original['/listings'])
+        self.assertEqual(committed['/details'], original['/details'])
+        for image_type in ('icon', 'featureGraphic', 'phoneScreenshots'):
+            self.assertEqual(
+                [listing.play_api.sha256_hex(row['sha256']) for row in committed[f'/listings/en-US/{image_type}']['images']],
+                [asset['sha256'] for asset in self.approved['images']['en-US'][image_type]])
+        for kept in ('/tracks', '/listings/zh-TW/phoneScreenshots', '/listings/fr-FR/phoneScreenshots'):
+            self.assertEqual(committed[kept], original[kept])
+        self.assertEqual(sorted(self.play.uploads), [
+            ('/listings/en-US/featureGraphic', 'image/png'),
+            ('/listings/en-US/icon', 'image/png'),
+            ('/listings/en-US/phoneScreenshots', 'image/jpeg'),
+            ('/listings/en-US/phoneScreenshots', 'image/jpeg'),
+        ])
+        self.assertFalse(any(method in {'PUT', 'PATCH'} for method, _ in self.play.writes()))
+        self.assertEqual(len(self.play.commits()), 1)
+        self.assertIn('en-US icon (1)', output)
+        self.assertIn('readback verified: en-US: featureGraphic, icon, phoneScreenshots (2)', output)
+
+    def test_images_for_a_language_without_text_on_play_stop_before_any_write(self):
+        self.use_graphics_only_listing('de-DE')
+        with self.assertRaisesRegex(SystemExit, 'Listing text is required to add a language to Google Play: de-DE'):
+            self.run_listing()
+        self.assertEqual(self.play.writes(), [])
+        self.assertEqual(self.play.commits(), [])
+        self.assertIsNone(self.play.edit)
+
+    def test_the_summary_command_reads_a_plan_file(self):
+        plan_file = self.root.parent / 'plan.json'
+        plan_file.write_bytes(listing.plan_bytes(self.root))
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            listing.main(['summary', str(plan_file)])
+        self.assertEqual(output.getvalue().strip(), listing.summary(self.approved))
 
     def test_a_bad_package_or_digest_is_refused(self):
         for package, digest in (('not a package', self.digest), (PACKAGE, 'ab')):

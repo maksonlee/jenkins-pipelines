@@ -11,8 +11,8 @@ androidRelease(
         ':app:testDebugUnitTest', ':app:lintDebug'
     ],
     // alpha is Closed testing - Alpha, where the app is released; internal still holds 1.0.0.
-    tracks: ['alpha', 'internal'],
-    releaseStatuses: ['completed', 'draft'],
+    tracks: ['alpha', 'internal', 'production'],
+    releaseStatuses: ['completed', 'draft', 'inProgress'],
     approvalNote: 'Check the Play Console first: an upload replaces a release that is still in review, ' +
         'and this job cannot detect or refuse that.'
 )

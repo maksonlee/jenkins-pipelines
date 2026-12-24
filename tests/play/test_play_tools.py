@@ -456,5 +456,49 @@ class FlutterStepContractTest(unittest.TestCase):
         self.assertNotIn("githubPush", release)
 
 
+    def test_release_sends_the_store_listing_only_when_the_project_opts_in_and_says_so(self):
+        release = self.STEPS["flutterRelease"]
+        helper = self.STEPS["flutterAndroid"]
+        self.assertIn("publishListingsWithRelease: cfg.publishListingsWithRelease == true", helper)
+        self.assertIn("metadataRoot: release.metadataRoot ?: ''", helper)
+        self.assertNotIn("metadataRoot: env.PLAY_METADATA_ROOT", helper)
+        self.assertIn("metadataRoot: config.publishListingsWithRelease ? env.PLAY_METADATA_ROOT : ''", release)
+        approval = release[release.index("stage('Approve Google Play upload')"):release.index("stage('Upload to Google Play')")]
+        self.assertIn("(config.publishListingsWithRelease ? ', together with the store listing from this commit' : '')",
+                      approval)
+        # An opted-in project without a listing stops before the build instead of approving a listing it lacks.
+        check = helper[helper.index("def checkStoreListing(Map config)"):helper.index("def backendTests(Map config)")]
+        self.assertIn("if (config.publishListingsWithRelease && !fileExists(listings)) {", check)
+        self.assertIn("flutterAndroid.checkStoreListing(config)", release)
+
+    def test_store_listing_operation_builds_nothing_and_applies_only_after_its_approval(self):
+        release = self.STEPS["flutterRelease"]
+        helper = self.STEPS["flutterAndroid"]
+        self.assertIn("config.metadataOperations = config.publishListingsWithRelease ? ['store-listing'] : []", helper)
+        self.assertIn("choice(name: 'PLAY_TRACK', choices: config.tracks + config.metadataOperations,", release)
+        self.assertIn("if (!(params.PLAY_TRACK in config.tracks + config.metadataOperations)) {", release)
+        for stage in ("Fetch image", "Backend and metadata tests", "Prepare release signing", "Build",
+                      "Connected Android tests", "Release artifact checks", "Archive and upload to Artifactory"):
+            start = release.index(f"stage('{stage}')")
+            self.assertIn("when { expression { params.PLAY_TRACK in config.tracks", release[start:start + 160], stage)
+        for stage in ("Approve Google Play upload", "Upload to Google Play"):
+            start = release.index(f"stage('{stage}')")
+            self.assertIn("params.PUBLISH_TO_PLAY && params.PLAY_TRACK in config.tracks", release[start:start + 260], stage)
+        plan = release.index("stage('Plan Play store listing')")
+        approve = release.index("stage('Approve Play store listing')")
+        update = release.index("stage('Update Play store listing')")
+        self.assertLess(plan, approve)
+        self.assertLess(approve, update)
+        self.assertIn("playUpload.planStoreListing(metadataRoot: env.PLAY_METADATA_ROOT)", release[plan:plan + 600])
+        approval = release[approve:update]
+        self.assertNotIn("agent {", approval)
+        for named in ("${env.PLAY_PACKAGE_NAME}", "${env.RELEASE_COMMIT}", "${env.PLAY_LISTING_SUMMARY}",
+                      "${env.PLAY_LISTING_PLAN_SHA256}", "input message:"):
+            self.assertIn(named, approval)
+        applying = release[update:]
+        self.assertIn("params.PUBLISH_TO_PLAY && params.PLAY_TRACK == 'store-listing'", applying)
+        self.assertIn("planSha256: env.PLAY_LISTING_PLAN_SHA256", applying)
+        self.assertEqual(release.count("playUpload.storeListing("), 1)
+
 if __name__ == "__main__":
     unittest.main()

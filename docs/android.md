@@ -113,15 +113,15 @@ androidRelease(
     packageName: 'com.maksonlee.taiwandrive',
     verifyUploadCertificate: true,                      // the signer must equal Vault certificate_sha256
     verifyTasks: [':engine:test', ':pack:test', ':app:testDebugUnitTest', ':app:lintDebug'],  // default app unit tests + debug lint
-    tracks: ['alpha', 'internal'],                      // PLAY_TRACK choices, first is the default; default ['internal']
-    releaseStatuses: ['draft', 'completed'],            // default ['completed', 'draft']
+    tracks: ['alpha', 'internal', 'production'],        // PLAY_TRACK choices, first is the default; default ['internal', 'alpha', 'production']
+    releaseStatuses: ['draft', 'completed', 'inProgress'],  // default ['completed', 'draft', 'inProgress']
     forbiddenPaths: ['app/src/main/assets/offline_pack.zip'],
     forbiddenAabEntry: 'offline_pack\\.zip$'
 )
 ```
 
-Parameters are `GIT_REF`, `PUBLISH_TO_PLAY` (default false), `PLAY_TRACK` and `PLAY_RELEASE_STATUS`. The stages run in
-this order:
+Parameters are `GIT_REF`, `PUBLISH_TO_PLAY` (default false), `PLAY_TRACK`, `PLAY_RELEASE_STATUS` and
+`PLAY_ROLLOUT_FRACTION` (only with `inProgress`). The stages run in this order:
 
 1. **Resolve.** `GIT_REF` must be the branch or a full commit SHA contained in `origin/<branch>`. The checkout must be
    clean and must not contain any `forbiddenPaths`. This is checked before any signing material is read.
@@ -145,8 +145,8 @@ this order:
 
    The AAB, its `.sha256`, the signature report, the manifest summary and the bundletool output are archived and
    fingerprinted.
-5. **Approve** (only with `PUBLISH_TO_PLAY`). The input names the package, version, commit, AAB SHA-256, signer, track and
-   status. It times out after 60 minutes.
+5. **Approve** (only with `PUBLISH_TO_PLAY`). The input names the package, version, commit, AAB SHA-256, signer, track,
+   status and, for `inProgress`, the rollout fraction. It times out after 60 minutes.
 6. **Publish.** The verified AAB is checked against its recorded SHA-256 and staged alone in
    `<module>/build/outputs/play-publication`. Then the `playUpload` step reads
    `secret/jenkins/mobile/shared/play-service` and runs the shared Play tools in `resources/play`, the same step
@@ -233,24 +233,54 @@ the images under `graphics/`, and the app details in `contact-email.txt`, `conta
 `contact-website.txt` and `default-language.txt` when present. Images of a type are replaced as a set, except in the
 verified Internal draft mode.
 
+`PLAY_RELEASE_STATUS=inProgress` is a staged rollout to the user fraction in `PLAY_ROLLOUT_FRACTION`, greater than 0
+and less than 1 (for example `0.05`), as in `flutterRelease`. The approval names the fraction, and the job refuses a
+fraction with any other status or with a metadata operation. Google Play decides which tracks accept a staged
+rollout. The job only uploads new releases: raise, halt or complete a rollout in the Play Console. The guarded
+Internal modes and the Default listing statuses do not accept `inProgress`.
+
+### Store listing alone
+
+A project with `publishListingsWithRelease: true` and none of `verifyInternalDraft`, `verifyInternalUpdate` and
+`saveDefaultListing` also offers `PLAY_TRACK=store-listing`: the store listing that its releases carry, from the
+selected commit, without a release. `flutterRelease` offers the same operation, and the `listing` mode of
+`android/veil-android/release` uses the same tool. The guarded modes keep their own `listing` and `default-listing`
+operations.
+
+1. **Plan.** The job builds and signs nothing and reads no signing material. `play_store_listing.py plan` reads
+   `<module>/src/main/play` and records the text of each language, the SHA-256 and content type of every image, in
+   file name order, and the app details, the same parts a release upload sends. It requires all three text files of
+   a language or none, a title of at most 30 characters, and PNG or JPEG images. Where a language holds them, it
+   requires exactly one icon (a 512 by 512 PNG), exactly one feature graphic (1024 by 500 when PNG), two to eight
+   phone screenshots and at most eight images of any other screenshot type. The plan is archived as
+   `.ci/play/store-listing-plan.json`.
+2. **Approve** (only with `PUBLISH_TO_PLAY`). The input names the package, the commit, the plan's languages, image
+   types and app details, and the plan's SHA-256.
+3. **Apply.** `play_store_listing.py apply` refuses files that no longer match the approved plan. In one edit it
+   writes only the text, image sets and app details that differ. Languages, image types and details that the
+   directory does not hold stay as Google Play has them. It checks that every track's releases are unchanged,
+   validates the edit and commits it with `changesInReviewBehavior=ERROR_IF_IN_REVIEW`. The commit sends the
+   changes for review and can also send other queued app changes. A fresh edit reads the result back. An edit that
+   would change nothing is discarded. A language that Play does not have yet needs its text before its images.
+
 ## Projects
 
 | Job | Settings |
 | --- | --- |
-| `android/beepbeep/{ci,release}` | branch `master`; listing with release |
-| `android/bluetoothfinder/{ci,release}` | branch `2.x`; internal (default) or alpha; otherwise same as beepbeep |
-| `android/float-level/{ci,release}` | package `com.maksonlee.floatinglevel`; internal (default) or alpha; otherwise same as beepbeep |
-| `android/headshot-maker-android/{ci,release}` | package `com.maksonlee.headshotmaker`; internal (default) or alpha; otherwise same as beepbeep |
+| `android/beepbeep/{ci,release}` | branch `master`; internal (default), alpha or production; completed (default), draft or staged rollout; listing with release, or the store listing alone |
+| `android/bluetoothfinder/{ci,release}` | branch `2.x`; otherwise same as beepbeep |
+| `android/float-level/{ci,release}` | package `com.maksonlee.floatinglevel`; otherwise same as beepbeep |
+| `android/headshot-maker-android/{ci,release}` | package `com.maksonlee.headshotmaker`; otherwise same as beepbeep |
 | `android/ijing-learning/{ci,release}` | `main`; unit tests, debug lint and both debug APKs; signed AAB with upload certificate verification; Internal completed with the store listing from the same commit; separate Default store listing operation |
-| `android/taiwandrive/{ci,release}` | engine and pack JVM tests; CI also runs the pipeline, server and script Python suites; alpha/internal; no bundled offline pack; signer checked against Vault |
-| `android/taiwan-weather/{ci,release}` | Standard debug outputs with in-process Kotlin. Release adds release lint, checks the signer against Vault and rejects demo resources; internal (default) or alpha, as draft (default) or completed, with the store listing from the same commit. |
+| `android/taiwandrive/{ci,release}` | engine and pack JVM tests; CI also runs the pipeline, server and script Python suites; alpha (default), internal or production; draft (default), completed or staged rollout; no store listing; no bundled offline pack; signer checked against Vault |
+| `android/taiwan-weather/{ci,release}` | Standard debug outputs with in-process Kotlin. Release adds release lint, checks the signer against Vault and rejects demo resources; internal (default), alpha or production, as draft (default), completed or staged rollout, with the store listing from the same commit; the store listing alone; Data safety declaration. |
 | `android/chinese-almanac/{ci,release}` | Standard debug reports and APKs with in-process Kotlin. Release adds release lint, checks the signer against Vault, and defaults to Internal draft; publication is a verified Internal update as completed that replaces the phone screenshot sets that differ. Its Default store listing has a separate metadata operation that can also replace a differing feature graphic. |
 | `android/gst-stream-wall/ci` | own Jenkinsfile: unit tests, debug lint and the shell debug APK in the gst image; one Gradle worker |
 | `android/termstay/ci` | own Jenkinsfile and image (Ubuntu 26.04 with the packages its DEVELOPMENT.md lists): the repository's setup script and `tool/build-android.ps1 -Abi x86_64`, with its own toolchains cached on the agent |
 | `android/veil-android/ci` | own Jenkinsfile and image (Android image plus Rust 1.98.0 with four Android targets and Clippy): the native crate's `cargo test` and `cargo clippy` with warnings denied, as the repository documents them, then the documented full gate with one worker, strict dependency verification and in-process Kotlin; a build that passed archives `ci-passed.txt`, the commit it built, which only `android/veil-android/release` may copy |
 | `android/learn-chess/ci` | device runner's Python tests, `nativeAndroidCi` (with the content validator's own tests), traced evidence, emulator device suite, honors `[skip ci]` |
-| `android/learn-chess/release` | core, lesson and content-validator tests, app unit tests, debug lint; alpha or internal; bundle and release notes only; signer checked against Vault; approval warns about a release in review |
-| `android/learn-go-board-game/{ci,release}` | core, lesson and content-validator tests, app unit tests, debug lint, debug APKs; release adds release lint, alpha or production (no staged rollout), bundle and release notes with the store listing from `app/src/main/play/listings` in the same edit, approval warns about a release in review |
+| `android/learn-chess/release` | core, lesson and content-validator tests, app unit tests, debug lint; alpha (default), internal or production; completed (default), draft or staged rollout; bundle and release notes only; signer checked against Vault; approval warns about a release in review |
+| `android/learn-go-board-game/{ci,release}` | core, lesson and content-validator tests, app unit tests, debug lint, debug APKs; release adds release lint, alpha (default), internal or production, completed (default), draft or staged rollout, bundle and release notes with the store listing from `app/src/main/play/listings` in the same edit, or that store listing alone; approval warns about a release in review |
 | `android/cloud-cost-widgets/ci` | `nativeAndroidCi` for the phone and Wear OS apps; Kotlin compiled in-process |
 | `android/veil-android/release` | own Jenkinsfile: the release build is unsigned and takes `VERSION_CODE` on the command line. It releases only a commit for which `CI_BUILD`, a build of `android/veil-android/ci`, archived `ci-passed.txt`, and the approval names that build. Release unit tests and release lint, then the bundle, each in its own JVM, with strict dependency verification (Gradle downloads what its cache lacks; every artifact must match its recorded SHA-256); `sign-aab.sh` signs outside Gradle with the shared upload key, and the signer must equal Vault `certificate_sha256`; `compare_bundle_entries.py` proves that only signature files were added; the repository's `scripts/verify-play-internal.py`, run with `python3 -I`, inspects the signed bytes. With `PUBLISH_TO_PLAY`, after the approval, the Flutter Play tools upload the bundle with `distribution/google-play/<locale>/release-notes-v<code>.txt` to alpha. Emulator flows and the phone check are not run. `PLAY_TRACK=listing` builds nothing and reads no signing material: the repository's `scripts/play-listing.py` lays out `distribution/google-play` (listing text, phone screenshots checked against each language's `asset-manifest.json`, contact email and website), `play_store_listing.py plan` records the plan, and with `PUBLISH_TO_PLAY`, after an approval that names the plan's SHA-256, `play_store_listing.py apply` replaces in one edit the text, screenshot sets and contact details that differ, checks that the icon, feature graphic, other languages and tracks did not change, commits for review and reads the result back from a new edit |
 | `android/termstay/release` | own Jenkinsfile: runs the repository's `tool/build-android.ps1 -Release -OutputDirectory dist` in the CI image, verifies the bundle on the agent and, with `PUBLISH_TO_PLAY`, after the approval runs `-Publish -Bundle` on the same file. The script reads Vault itself, so the container gets the agent's Vault token, the `vault` binary and `termstay-cache/release.env` (the Vault address and two KV paths), a private file on the agent |

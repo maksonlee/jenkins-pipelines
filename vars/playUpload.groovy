@@ -15,8 +15,10 @@
 //   listingDraft, planSha256, metadataRoot, packageName   listing operation for the specified existing Internal release;
 //                      listingDraft.replaceGraphics lets a Default listing operation replace a differing feature
 //                      graphic or phone screenshot set
-// planStoreListing and storeListing replace a published app's listing text, phone screenshots and contact details
-// in one edit of their own, outside any release (play_store_listing.py; used by android/veil-android/release).
+// planStoreListing, storeListingSummary and storeListing replace a published app's store listing with the one in a
+// src/main/play directory (the text, image sets and app details it holds) in one edit of their own, outside any
+// release (play_store_listing.py; the store-listing operation of androidRelease and flutterRelease, and the listing
+// operation of android/veil-android/release).
 // Every value is passed explicitly: a job's first build has no parameter environment variables.
 
 def call(Map cfg) {
@@ -165,6 +167,14 @@ python3 .ci/play/play_store_listing.py plan "$PLAY_METADATA_ROOT" > .ci/play/sto
 sha256sum .ci/play/store-listing-plan.json | cut -d ' ' -f 1
 ''').trim()
     }
+}
+
+// One line naming the languages, parts and app details in the plan planStoreListing wrote, for the approval.
+def storeListingSummary() {
+    return sh(returnStdout: true, script: '''#!/bin/bash
+set -euo pipefail
+python3 .ci/play/play_store_listing.py summary .ci/play/store-listing-plan.json
+''').trim()
 }
 
 // Call only after the approval that names the plan's SHA-256: the files must still match it.
