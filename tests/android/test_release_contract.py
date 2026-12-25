@@ -150,8 +150,13 @@ class AndroidReleaseContractTest(unittest.TestCase):
     def test_standard_native_releases_offer_internal_alpha_and_production_with_staged_rollout(self):
         self.assertIn("(cfg.tracks ?: ['internal', 'alpha', 'production']) as List", STEP)
         self.assertIn("(cfg.releaseStatuses ?: playRelease.allowedStatuses()) as List", STEP)
-        # The guarded Internal modes stay on the Internal track with their own statuses.
-        guarded = {"ijing-learning", "chinese-almanac", "phone-activity-observer"}
+        # The guarded Internal modes keep their own tracks and statuses, without a staged rollout: the Internal
+        # track alone, and for ijing-learning the closed testing track as well.
+        guarded = {
+            "ijing-learning": ["internal", "alpha"],
+            "chinese-almanac": ["internal"],
+            "phone-activity-observer": ["internal"],
+        }
         checked = set()
         for jenkinsfile in sorted((ROOT / "Jenkinsfile/android").glob("*/release/Jenkinsfile")):
             text = jenkinsfile.read_text(encoding="utf-8")
@@ -166,7 +171,7 @@ class AndroidReleaseContractTest(unittest.TestCase):
             tracks = listed("tracks", ["internal", "alpha", "production"])
             statuses = listed("releaseStatuses", ["completed", "draft", "inProgress"])
             if project in guarded:
-                self.assertEqual(tracks, ["internal"], project)
+                self.assertEqual(tracks, guarded[project], project)
                 self.assertNotIn("inProgress", statuses, project)
             else:
                 self.assertTrue({"internal", "alpha", "production"} <= set(tracks), project)

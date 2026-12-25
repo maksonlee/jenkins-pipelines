@@ -245,7 +245,7 @@ and the Default listing statuses do not accept it.
 | `android/bluetoothfinder/{ci,release}` | branch `2.x`; otherwise same as beepbeep |
 | `android/float-level/{ci,release}` | package `com.maksonlee.floatinglevel`; otherwise same as beepbeep |
 | `android/headshot-maker-android/{ci,release}` | package `com.maksonlee.headshotmaker`; otherwise same as beepbeep |
-| `android/ijing-learning/{ci,release}` | `main`; unit tests, debug lint and both debug APKs; signed AAB with upload certificate verification; Internal completed with the store listing from the same commit; separate Default store listing operation |
+| `android/ijing-learning/{ci,release}` | `main`; unit tests, debug lint and both debug APKs; signed AAB with upload certificate verification; internal (default) or alpha, completed, with the store listing from the same commit; separate Default store listing operation |
 | `android/taiwandrive/{ci,release}` | engine and pack JVM tests; CI also runs the pipeline, server and script Python suites; alpha (default), internal or production; draft (default), completed or staged rollout; no store listing; no bundled offline pack; signer checked against Vault |
 | `android/taiwan-weather/{ci,release}` | Standard debug outputs with in-process Kotlin. Release adds release lint, checks the signer against Vault and rejects demo resources; internal (default), alpha or production, as draft (default), completed or staged rollout, with the store listing from the same commit; the store listing alone; Data safety declaration. |
 | `android/chinese-almanac/{ci,release}` | Standard debug reports and APKs with in-process Kotlin. Release adds release lint, checks the signer against Vault, and defaults to Internal draft; publication is a verified Internal update as completed that replaces the phone screenshot sets that differ. Its Default store listing has a separate metadata operation that can also replace a differing feature graphic. |
@@ -270,7 +270,8 @@ checksums for device testing.
 The manual release job targets `com.maksonlee.ijinglearning`. With the default
 `PUBLISH_TO_PLAY=false`, it verifies the selected commit and archives the signed
 AAB and verification evidence. Publishing also requires the Play app and its
-upload key registration. New Internal releases are `completed`. With
+upload key registration. A release goes to the Internal track (the default) or
+to `alpha`, the closed testing track, and is `completed` on either. With
 `publishListingsWithRelease: true`, the upload
 edit also replaces the title, descriptions and every image set of each locale in
 `app/src/main/play/listings` with the files from the approved commit, like the

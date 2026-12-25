@@ -4,7 +4,7 @@ androidRelease(
     repo: 'ijing-learning',
     branch: 'main',
     packageName: 'com.maksonlee.ijinglearning',
-    tracks: ['internal'],
+    tracks: ['internal', 'alpha'],
     releaseStatuses: ['completed'],
     saveDefaultListing: true,
     defaultListingStatuses: ['draft', 'completed'],
