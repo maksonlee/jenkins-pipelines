@@ -33,9 +33,11 @@ Jobs that do not follow the layout yet:
 - `android/gst-stream-wall/release`: has the new path but keeps its own Jenkinsfile, with promotion, listing-only and
   qualification gates.
 - `android/cloud-cost-widgets/release`: has the new path but keeps its own Jenkinsfile and Play tools, with
-  `alpha-status`, `internal-preflight`, `internal-submit` and `production-submit` modes. While no release is pending
+  `alpha-status`, `internal-preflight`, `alpha-submit`, `internal-submit` and `production-submit` modes. While no release is pending
   (`RELEASE_PENDING` in its Jenkinsfile is not `true`), only `alpha-status` runs: the other modes stop before any
-  checkout, signing key or Play access. `internal-submit` takes the number of a preflight build that ran at the same
+  checkout, signing key or Play access. A release goes to Closed testing with `alpha-submit` or to Internal testing
+  with `internal-submit`: its Jenkinsfile accepts only the one in `SUBMIT_MODE`, which matches the track in
+  `play_publish.py`. The submission takes the number of a preflight build that ran at the same
   jenkins-pipelines commit (rerun the preflight if `main` moved in between), reads that build's AAB SHA-256 from its
   archive and asks for approval before any Play access. The status read uses Play's release
   lifecycle method, which Play limits far below the documented API quota: after about a dozen reads of the app
@@ -47,7 +49,7 @@ Jobs that do not follow the layout yet:
   earlier preflight builds archived, asks for approval with that text, then stages the Production tracks named there
   and commits them. With managed publishing off Play sends the commit for review itself and rejects
   `changesNotSentForReview=true`, except while changes it rejected wait in Play Console: then it refuses to send the
-  commit and asks for that parameter. `internal-submit` and `production-submit` then commit the same edit once more
+  commit and asks for that parameter. The submit modes then commit the same edit once more
   with it and report `committed_not_sent_for_review`; send the changes from Publishing overview. A rejected commit records only the name of a known cause from Play's message. Bundles
   must be signed by the Vault upload key used for the build; no fingerprint is kept in this repository. The old
   `android/cloud-cost-widgets-release`, which loaded a pinned commit of an unmerged branch, was deleted on

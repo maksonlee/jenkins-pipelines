@@ -1,4 +1,4 @@
-"""Advance Wear OS Internal testing to 200015 in one guarded edit; every other track stays unchanged."""
+"""Advance phone Closed testing (alpha) to 100016 in one guarded edit; every other track stays unchanged."""
 
 import hashlib
 import json
@@ -22,39 +22,39 @@ from play_submission_preflight import (
 from verify_submission_artifacts import ArtifactVerificationError, load_release_bundles, read_archive
 
 
-WEAR_NOTES = [
+PHONE_NOTES = [
     {"language": "en-US", "text": (
-        "When you enter watch credentials for a budget, its AWS account ID and budget name stay fixed; only the "
-        "display name can change. Add another budget to follow a different one."
+        "A new look in light and dark for the app, the home-screen widget and the app icon. Budget cards show how "
+        "much of the budget is used and label saved or unavailable amounts."
     )},
     {"language": "zh-TW", "text": (
-        "為預算輸入手錶憑證時，AWS 帳號 ID 和預算名稱不能修改，只能改顯示名稱。要看另一筆預算，請另外新增。"
+        "App、桌面小工具和 App 圖示換上新外觀，淺色和深色都有。預算卡片會用圖形顯示已使用的比例，並標示已儲存或無法取得的金額。"
     )},
 ]
 PHONE_ALPHA = "alpha"
 PHONE_INTERNAL = "internal"
 WEAR_INTERNAL = "wear:internal"
-WEAR_VERSION_NAME = "1.0.14"
-# Wear OS 1.0.14 keeps a budget's AWS identity fixed when it is edited and ships alone; the phone stays at 1.0.14.
-TRACKS = {WEAR_INTERNAL: 200015}
-FORM_FACTORS = {WEAR_INTERNAL: "wear"}
-SIGNED_DIGEST_PARAMETERS = {WEAR_INTERNAL: "SIGNED_WEAR_SHA256"}
+PHONE_VERSION_NAME = "1.0.15"
+# Phone 1.0.15 has the Midnight and Mint design and goes to Closed testing alone; Wear OS stays at 1.0.14.
+TRACKS = {PHONE_ALPHA: 100016}
+FORM_FACTORS = {PHONE_ALPHA: "phone"}
+SIGNED_DIGEST_PARAMETERS = {PHONE_ALPHA: "SIGNED_PHONE_SHA256"}
 # The alpha-status run of android/cloud-cost-widgets/release #2 (2026-11-24) read phone Alpha 100009 as published,
-# #26 (2026-12-08) committed Wear OS Internal 200014 (1.0.13) and #32 (2026-12-16) phone Internal 100015 (1.0.14).
-# The phone tracks are guarded and left unchanged.
-PREDECESSORS = {WEAR_INTERNAL: 200014}
-UNCHANGED_PHONE = {PHONE_ALPHA: 100009, PHONE_INTERNAL: 100015}
-RELEASE_NOTES = {WEAR_INTERNAL: WEAR_NOTES}
+# #32 (2026-12-16) committed phone Internal 100015 (1.0.14) and #35 (2026-12-16) Wear OS Internal 200015 (1.0.14).
+# Both Internal testing tracks are guarded and left unchanged.
+PREDECESSORS = {PHONE_ALPHA: 100009}
+UNCHANGED_TESTING = {PHONE_INTERNAL: 100015, WEAR_INTERNAL: 200015}
+RELEASE_NOTES = {PHONE_ALPHA: PHONE_NOTES}
 # Build #22's edit inventory also listed 1.0.4 on both Open testing tracks. Play Console shows the phone track
 # paused with that release superseded and the Wear OS track inactive. This release leaves both unchanged.
 INACTIVE_OPEN_TESTING = {"beta": 100005, "wear:beta": 200005}
-# Release #33 (2026-12-16) promoted phone 100015 to Production and #27 (2026-12-08) Wear OS 200014. Both stay
-# unchanged here; Wear OS Production moves to 200015 in a later production-submit run.
-UNCHANGED_PRODUCTION = {"production": 100015, "wear:production": 200014}
-EXPECTED_ACTIVE = {**UNCHANGED_PHONE, **INACTIVE_OPEN_TESTING, **UNCHANGED_PRODUCTION, **PREDECESSORS}
+# Release #33 (2026-12-16) promoted phone 100015 to Production, and #37 (2026-12-16) read Wear OS Production at
+# 200015. Both stay unchanged here.
+UNCHANGED_PRODUCTION = {"production": 100015, "wear:production": 200015}
+EXPECTED_ACTIVE = {**UNCHANGED_TESTING, **INACTIVE_OPEN_TESTING, **UNCHANGED_PRODUCTION, **PREDECESSORS}
 # The tracks whose lifecycle the archived status read covers; all of them hold a release. The others, including
 # both Production tracks, are proven by the fresh edit inventory, which is compared exactly before any write.
-GUARDED_TRACKS = (*UNCHANGED_PHONE, *TRACKS)
+GUARDED_TRACKS = (*UNCHANGED_TESTING, *TRACKS)
 REPORTED_TRACKS = {
     f"{prefix}{name}" for prefix in ("", "wear:") for name in ("production", "beta", "alpha", "internal")
 }
@@ -490,7 +490,7 @@ def run_publish(input_directory, encoded, release_inputs):
         "package_name": PACKAGE_NAME,
         "source_sha": None,
         "source_pipeline_sha": None,
-        "version_names": {"wear": WEAR_VERSION_NAME},
+        "version_names": {"phone": PHONE_VERSION_NAME},
         "build_number": None,
         "candidates": {track: {"version_code": code, "sha256": None} for track, code in TRACKS.items()},
         "predecessor_version_codes": dict(PREDECESSORS),
@@ -568,7 +568,7 @@ def main(argv):
     try:
         Path(argv[2]).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     except (OSError, ValueError):
-        print("Could not write Google Play internal testing submission evidence.", file=sys.stderr)
+        print("Could not write Google Play testing submission evidence.", file=sys.stderr)
         return 1
     return 0 if report["result"] in {"committed", "committed_not_sent_for_review", "submission_observed"} else 1
 

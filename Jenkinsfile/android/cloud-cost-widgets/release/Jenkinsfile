@@ -23,22 +23,24 @@ pipeline {
 
     parameters {
         string(name: 'MODE', defaultValue: 'alpha-status', trim: true,
-                description: 'alpha-status, internal-preflight, internal-submit, or production-submit')
+                description: 'alpha-status, internal-preflight, alpha-submit, internal-submit, or production-submit')
         string(name: 'SIGNED_BUILD', defaultValue: '', trim: true,
                 description: 'internal-preflight build number to submit; the approval step shows its AAB SHA-256')
     }
 
     environment {
-        // No release is pending: phone 1.0.14 (100015) and Wear OS 1.0.14 (200015) are on Production since
-        // 2026-12-16, so only alpha-status runs. To ship the next version, point the values below, the bundle
-        // verifiers and the Play tools at it, then set RELEASE_PENDING to 'true'; set it back to 'false' once its
-        // Production promotion is done.
-        RELEASE_PENDING = 'false'
-        // The last release: Wear OS 1.0.14 shipped alone, so only the Wear OS bundle was built, verified and
-        // submitted. production-submit does not use these values: play_promote.py names the bundles it promotes.
-        PRODUCT_SHA = '24b83df21762ab5af35479fb9524fb87d6ec31fe'
-        WEAR_VERSION_NAME = '1.0.14'
-        WEAR_VERSION_CODE = '200015'
+        // Phone 1.0.15 (100016) is pending for Closed testing (alpha). Phone 1.0.14 (100015) and Wear OS 1.0.14
+        // (200015) are on Internal testing and Production and stay unchanged. To ship the next version, point the
+        // values below, the bundle verifiers and the Play tools at it. While RELEASE_PENDING is not 'true', only
+        // alpha-status runs; set it to 'false' once no release is pending.
+        RELEASE_PENDING = 'true'
+        // The one submit mode this release accepts. It matches the track in play_publish.py.
+        SUBMIT_MODE = 'alpha-submit'
+        // The phone ships alone, so only the phone bundle is built, verified and submitted. production-submit does
+        // not use these values: play_promote.py names the bundles it promotes.
+        PRODUCT_SHA = '32a5632dbc350a28e75a1284f9e3cb36311252bf'
+        PHONE_VERSION_NAME = '1.0.15'
+        PHONE_VERSION_CODE = '100016'
         RELEASE_TOOLS = 'Jenkinsfile/android/cloud-cost-widgets/release'
     }
 
@@ -49,10 +51,13 @@ pipeline {
                 stage('Fetch release pipeline') {
                     steps {
                         script {
-                            if (!(params.MODE in ['alpha-status', 'internal-preflight', 'internal-submit', 'production-submit'])) {
-                                error('Select alpha-status, internal-preflight, internal-submit, or production-submit')
+                            if (!(params.MODE in ['alpha-status', 'internal-preflight', 'alpha-submit', 'internal-submit', 'production-submit'])) {
+                                error('Select alpha-status, internal-preflight, alpha-submit, internal-submit, or production-submit')
                             }
-                            if (params.MODE == 'internal-submit' && !(params.SIGNED_BUILD ==~ /[1-9][0-9]{0,7}/)) {
+                            if (params.MODE in ['alpha-submit', 'internal-submit'] && params.MODE != env.SUBMIT_MODE) {
+                                error("The configured release is submitted with ${env.SUBMIT_MODE}")
+                            }
+                            if (params.MODE == env.SUBMIT_MODE && !(params.SIGNED_BUILD ==~ /[1-9][0-9]{0,7}/)) {
                                 error('Provide the internal-preflight build number to submit')
                             }
                             // Stops before any checkout, signing key or Play access.
@@ -69,7 +74,7 @@ mkdir release-evidence
 git rev-parse --verify 'HEAD^{commit}' > release-evidence/pipeline-commit.txt
 '''
                         script {
-                            if (params.MODE == 'internal-submit') {
+                            if (params.MODE == env.SUBMIT_MODE) {
                                 env.PIPELINE_SHA = readFile('release-evidence/pipeline-commit.txt').trim()
                             }
                         }
@@ -94,7 +99,7 @@ python3 "$RELEASE_TOOLS/play_alpha_status.py" release-evidence/alpha-status.json
                     }
                 }
 
-                stage('Build and verify the signed Wear OS bundle') {
+                stage('Build and verify the signed phone bundle') {
                     when { expression { params.MODE == 'internal-preflight' } }
                     steps {
                         script {
@@ -142,7 +147,7 @@ printf '%s\\n' '{"result":"failed","reason":"gradle-release-build-failed"}' > re
   export CLOUD_COST_RELEASE_KEY_ALIAS="${KEY_ALIAS:?}"
   export CLOUD_COST_RELEASE_KEY_PASSWORD="${KEY_PASSWORD:?}"
   cd source
-  ./gradlew :apps:aws-wear:bundleRelease --console=plain --no-daemon --max-workers=2
+  ./gradlew :apps:aws:bundleRelease --console=plain --no-daemon --max-workers=2
   test "$(git rev-parse --verify 'HEAD^{commit}')" = "$PRODUCT_SHA"
   test -z "$(git status --porcelain=v1)"
 )
@@ -179,7 +184,7 @@ python3 "$RELEASE_TOOLS/play_promote.py" check release-evidence/alpha-status.jso
                 }
 
                 stage('Verify the approved bundle archive') {
-                    when { expression { params.MODE == 'internal-submit' } }
+                    when { expression { params.MODE == env.SUBMIT_MODE } }
                     steps {
                         copyArtifacts(projectName: '/android/cloud-cost-widgets/release', selector: specific(params.SIGNED_BUILD),
                                 filter: 'release-evidence/source-commit.txt,release-evidence/pipeline-commit.txt,' +
@@ -189,15 +194,15 @@ python3 "$RELEASE_TOOLS/play_promote.py" check release-evidence/alpha-status.jso
                         script {
                             // The digest the preflight build recorded for its one archived bundle. The verifier below checks
                             // the archived bytes, report and commits against it, and the approval step shows it.
-                            env.SIGNED_WEAR_SHA256 = sh(returnStdout: true, script: '''#!/bin/bash
+                            env.SIGNED_PHONE_SHA256 = sh(returnStdout: true, script: '''#!/bin/bash
 set -euo pipefail
 sums=signed-input/release-evidence/bundles/SHA256SUMS
 test -f "$sums" && test ! -L "$sums"
 test "$(wc -l < "$sums")" = 1
-grep -Ex '[a-f0-9]{64}  wear-[0-9.]+-[0-9]+[.]aab' "$sums" | cut -c1-64
+grep -Ex '[a-f0-9]{64}  phone-[0-9.]+-[0-9]+[.]aab' "$sums" | cut -c1-64
 ''').trim()
-                            if (!(env.SIGNED_WEAR_SHA256 ==~ /[a-f0-9]{64}/)) {
-                                error('The preflight build did not archive exactly one Wear OS bundle digest')
+                            if (!(env.SIGNED_PHONE_SHA256 ==~ /[a-f0-9]{64}/)) {
+                                error('The preflight build did not archive exactly one phone bundle digest')
                             }
                         }
                         sh '''#!/bin/bash
@@ -209,15 +214,15 @@ python3 "$RELEASE_TOOLS/verify_submission_artifacts.py" signed-input/release-evi
             }
         }
 
-        stage('Approve the Wear OS submission') {
-            when { expression { params.MODE == 'internal-submit' } }
+        stage('Approve the phone submission') {
+            when { expression { params.MODE == env.SUBMIT_MODE } }
             steps {
                 // Shorter than the publisher's 30-minute limit on the age of the preflight's Play status read.
                 timeout(time: 25, unit: 'MINUTES') {
-                    input message: "Submit Wear OS ${env.WEAR_VERSION_NAME} (${env.WEAR_VERSION_CODE}) of " +
-                            "com.maksonlee.cloudcost.aws to Internal testing (Wear OS), replacing 200014? Source " +
+                    input message: "Submit phone ${env.PHONE_VERSION_NAME} (${env.PHONE_VERSION_CODE}) of " +
+                            "com.maksonlee.cloudcost.aws to Closed testing (alpha), replacing 100009? Source " +
                             "${env.PRODUCT_SHA}, preflight build #${params.SIGNED_BUILD}, AAB SHA-256 " +
-                            "${env.SIGNED_WEAR_SHA256}. Every phone track and Wear OS Production stay unchanged."
+                            "${env.SIGNED_PHONE_SHA256}. Internal testing, Production and every Wear OS track stay unchanged."
                 }
             }
         }
@@ -248,22 +253,22 @@ python3 "$RELEASE_TOOLS/play_promote.py" submit release-evidence/alpha-status.js
             }
         }
 
-        stage('Submit the Wear OS release to Internal testing') {
+        stage('Submit the phone release to Closed testing') {
             agent { label 'ssh-agent-with-docker' }
-            when { beforeAgent true; expression { params.MODE == 'internal-submit' } }
+            when { beforeAgent true; expression { params.MODE == env.SUBMIT_MODE } }
             steps {
                 script {
                     writeFile file: 'release-evidence/release-sequencing.txt', text:
-                            'The requested release target is Internal testing (Wear OS) for the watch app, version 200014 to 200015.\n' +
-                            'Phone Internal testing 100015, phone Closed testing Alpha 100009, phone Production 100015 and Wear OS Production 200014 stay unchanged.\n' +
+                            'The requested release target is Closed testing (alpha) for the phone app, version 100009 to 100016.\n' +
+                            'Phone Internal testing 100015, phone Production 100015, Wear OS Internal testing 200015 and Wear OS Production 200015 stay unchanged.\n' +
                             'Open evidence includes intended review access, live AWS, physical devices, Play-installed pairing, and final listing and privacy declarations.\n'
-                    writeFile file: 'release-evidence/internal-submit.json', text:
+                    writeFile file: 'release-evidence/alpha-submit.json', text:
                             '{"result":"outcome-unavailable","reason":"verify-live-state-before-any-other-submission"}\n'
                     withPlayService {
                         sh '''#!/bin/bash
 set +x
 set -euo pipefail
-python3 "$RELEASE_TOOLS/play_publish.py" signed-input/release-evidence release-evidence/internal-submit.json
+python3 "$RELEASE_TOOLS/play_publish.py" signed-input/release-evidence release-evidence/alpha-submit.json
 '''
                     }
                 }
