@@ -29,14 +29,14 @@ pipeline {
     }
 
     environment {
-        // Phone 1.0.15 (100016) is pending for Closed testing (alpha). Phone 1.0.14 (100015) and Wear OS 1.0.14
-        // (200015) are on Internal testing and Production and stay unchanged. To ship the next version, point the
-        // values below, the bundle verifiers and the Play tools at it. While RELEASE_PENDING is not 'true', only
-        // alpha-status runs; set it to 'false' once no release is pending.
-        RELEASE_PENDING = 'true'
+        // No release is pending: #41 submitted phone 1.0.15 (100016) to Closed testing (alpha) on 2026-12-26, so only
+        // alpha-status runs. Phone 1.0.14 (100015) and Wear OS 1.0.14 (200015) are on Internal testing and Production.
+        // To ship the next version, point the values below, the bundle verifiers and the Play tools at it, then set
+        // RELEASE_PENDING to 'true'; set it back to 'false' once no release is pending.
+        RELEASE_PENDING = 'false'
         // The one submit mode this release accepts. It matches the track in play_publish.py.
         SUBMIT_MODE = 'alpha-submit'
-        // The phone ships alone, so only the phone bundle is built, verified and submitted. production-submit does
+        // The last release: the phone shipped alone, so only the phone bundle was built, verified and submitted. production-submit does
         // not use these values: play_promote.py names the bundles it promotes.
         PRODUCT_SHA = '32a5632dbc350a28e75a1284f9e3cb36311252bf'
         PHONE_VERSION_NAME = '1.0.15'
