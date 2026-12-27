@@ -3,7 +3,8 @@
 It signs the service-account JWT with openssl and uses only the Python standard library, so it runs with the
 Jenkins agent's python3. The service-account JSON never leaves the file the job decodes for this call. It also holds
 the edit lifecycle the tools share: open an edit, discard a temporary one, and commit one so that it stops when
-changes are already in review, reporting a refusal without echoing Google's response.
+changes are already in review, reporting a refusal without echoing Google's response. A request that can be repeated
+without changing its result is sent again when Google Play answers HTTP 503.
 """
 
 import base64
@@ -28,6 +29,10 @@ REVIEW_PARAMETER = 'changesInReviewBehavior=ERROR_IF_IN_REVIEW'
 SUBMIT_QUERY = '?' + REVIEW_PARAMETER
 DECLARATIONS = r'legal consent|terms of service|privacy policy|data safety|data privacy|content rating|app content'
 MISSING_DECLARATION = r'complete|accept|provide|submit|missing|required'
+# Google Play answers single requests with HTTP 503 now and then. Only these methods are sent again, after these
+# seconds: a repeated POST could commit twice or add an image twice.
+REPEATABLE_METHODS = ('GET', 'PUT', 'PATCH', 'DELETE')
+RETRY_DELAYS = (5, 15, 45)
 
 
 def b64url(data: bytes) -> str:
@@ -90,13 +95,23 @@ def request_json(method, url, token=None, data=None, content_type='application/j
         body = json.dumps(data).encode('utf-8') if isinstance(data, (dict, list)) else data
         headers['Content-Type'] = content_type
     request = urllib.request.Request(url, data=body, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            raw = response.read().decode('utf-8')
-            return json.loads(raw) if raw else {}
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode('utf-8', errors='replace')
-        raise SystemExit(f'Google Play API {method} {url} failed: HTTP {error.code}\n{detail}')
+    delays = list(RETRY_DELAYS) if method in REPEATABLE_METHODS else []
+    repeated = False
+    while True:
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                raw = response.read().decode('utf-8')
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode('utf-8', errors='replace')
+            if repeated and method == 'DELETE' and error.code == 404:
+                return {}  # The delete that was answered with 503 had been carried out.
+            if error.code != 503 or not delays:
+                raise SystemExit(f'Google Play API {method} {url} failed: HTTP {error.code}\n{detail}')
+        delay = delays.pop(0)
+        print(f'Google Play API {method} {url} answered HTTP 503; sending it again in {delay} s.', file=sys.stderr)
+        time.sleep(delay)
+        repeated = True
 
 
 def access_token(service: dict) -> str:

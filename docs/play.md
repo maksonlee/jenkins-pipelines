@@ -79,6 +79,16 @@ selected commit, without a release. Native projects in a guarded Internal mode (
    for review and can also send other queued app changes. A fresh edit reads the result back. An edit that would
    change nothing is discarded. A language that Play does not have yet needs its text before its images.
 
+## Google Play errors
+
+Google Play answers single requests with HTTP 503 now and then, and a release that sends its store listing makes
+hundreds of them. `play_api.py` therefore sends a GET, PUT, PATCH or DELETE again after 5, 15 and 45 seconds when it
+gets a 503, and says so in the log; a fourth 503 fails the job. Repeating these leaves the edit as one request would.
+A POST is never repeated: the commit, the bundle, each image, the Data safety declaration, a new edit and its
+validation fail on the first error, like every other error status. An edit changes nothing on Google Play before its
+commit, so after such a failure start the job again. When the commit or the Data safety declaration itself failed,
+look in the Play Console first: Google may have accepted it.
+
 ## Approvals
 
 The approvals follow the release standard in [jobs.md](jobs.md#standards). Both upload approvals also say whether
