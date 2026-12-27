@@ -23,7 +23,7 @@ def projects = [
     [folder: 'android/cloud-cost-widgets', roles: ['ci', 'release', 'dependencies'], repo: 'cloud-cost-widgets', type: 'android'],
     [folder: 'android/veil-android', roles: ['ci', 'release', 'dependencies'], repo: 'veil-android', type: 'android'],
     [folder: 'android/termstay', roles: ['ci', 'release', 'dependencies'], repo: 'termstay', type: 'android'],
-    [folder: 'android/phone-activity-observer', roles: ['release', 'dependencies'], repo: 'phone-activity-observer', type: 'android'],
+    [folder: 'android/phone-activity-observer', roles: ['ci', 'release', 'dependencies'], repo: 'phone-activity-observer', type: 'android'],
     [folder: 'flutter/taiwan-bus-app', roles: ['ci', 'release', 'dependencies'], repo: 'taiwan-bus-app', type: 'flutter'],
     [folder: 'flutter/share-notes', roles: ['ci', 'release', 'dependencies'], repo: 'share-notes', type: 'flutter'],
     [folder: 'flutter/classic-calculator', roles: ['ci', 'release', 'dependencies'], repo: 'classic-calculator', type: 'flutter'],
@@ -89,6 +89,7 @@ def standaloneJobs = [
     [job: 'web/readerplay/deploy', description: 'Manual deployment of maksonlee/readerplay to its origin: verify-only, stage-only or activate-production.'],
     [job: 'web/typing-practice/deploy', description: 'Manual deployment of maksonlee/typing-practice to its origin: verify-only, stage-only or activate-production.'],
     [job: 'android/taiwandrive/publisher-health', description: 'Daily read-only check of the TaiwanDrive data updates from outside the update server: the public signed index (age, source checks, the files of the current pack) and the health record of the server. A problem fails the build.'],
+    [job: 'android/phone-activity-observer/alpha-release', description: 'Manual Google Play Closed testing Alpha release of A Eye: signed and verified bundle and same-commit listing after approval.'],
     [job: 'flutter/taiwan-bus-app/backend-deploy', description: 'Manual deployment of the maksonlee/taiwan-bus-app backend to its home host: verify-only or deploy-production, which runs the repository deploy script after an approval.'],
     [job: 'artifactory/artifactory-cleanup', description: 'Weekly cleanup of the Artifactory android-snapshots repository: every app keeps its newest version folders.'],
 ]

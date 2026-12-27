@@ -268,7 +268,7 @@ reads no credential besides the checkout key; with it, see **Upgrade** below.
   push, and so do items the tasks failed with; when they fail with every item, or the commit or push fails, the build
   fails and nothing is pushed. The diff is in `upgrade.diff`. The timeout is 180 minutes. Apps without a catalog
   (taiwan-weather, taiwandrive), with dependency verification metadata (gst-stream-wall, termstay, veil-android),
-  without a CI job (phone-activity-observer) and the Flutter apps only report.
+  phone-activity-observer, and the Flutter apps only report.
 - **Overview.** The list view `dependencies` (`/view/dependencies/`) shows every report job on one page, with its
   state, last success, last failure and duration. It takes in the jobs whose full name matches
   `(android|flutter)/<repo>/dependencies`, so a new app's job appears there without a change to the view.

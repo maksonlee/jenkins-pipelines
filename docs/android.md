@@ -260,6 +260,20 @@ and the Default listing statuses do not accept it.
 | `android/termstay/release` | own Jenkinsfile: runs the repository's `tool/build-android.ps1 -Release -OutputDirectory dist` in the CI image, verifies the bundle on the agent and, with `PUBLISH_TO_PLAY`, after the approval runs `-Publish -Bundle` on the same file. The script reads Vault itself, so the container gets the agent's Vault token, the `vault` binary and `termstay-cache/release.env` (the Vault address and two KV paths), a private file on the agent |
 | `android/gst-stream-wall/release` | own Jenkinsfile (Rust/GStreamer image, upload, promotion and listing modes) |
 | `android/cloud-cost-widgets/release` | own Jenkinsfile and Play tools (one form factor per testing release; alpha-status, internal-preflight, alpha-submit, internal-submit and production-submit modes; only alpha-status while no release is pending) |
+| `android/phone-activity-observer/ci` | `main`; unit tests, debug lint, both debug APKs and merged release manifest processing |
+| `android/phone-activity-observer/alpha-release` | `main`; signed AAB with upload certificate verification; Closed testing Alpha only, completed, with listing and release notes from the same commit |
+
+### A Eye
+
+Use a full `GIT_REF` on `main` and select `PLAY_TRACK=alpha` and `PLAY_RELEASE_STATUS=completed` in
+`android/phone-activity-observer/alpha-release`. With `PUBLISH_TO_PLAY=false`, it builds, signs and verifies
+without accessing Play. For publication, confirm no submission is pending and check the exact package, version,
+commit, verified AAB digest and Closed testing track at approval. The existing `release` job serves the original
+guarded Internal draft and listing workflow.
+
+The Alpha edit includes bilingual Play listing data and uses `alpha.txt` or `default.txt` for each locale's release
+notes. Listing fields apply to the app across tracks. Only the Alpha track's release is written. A successful
+Play edit commit records submission; confirm Play's review and tester availability separately.
 
 ### I Ching for Beginners
 

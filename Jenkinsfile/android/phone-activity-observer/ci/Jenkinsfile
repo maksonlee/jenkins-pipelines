@@ -1,0 +1,17 @@
+@Library('jenkins-shared-lib') _
+
+androidCi(
+    repo: 'phone-activity-observer',
+    branch: 'main',
+    gradleTasks: [
+        ':app:testDebugUnitTest',
+        ':app:lintDebug',
+        ':app:assembleDebug',
+        ':app:assembleDebugAndroidTest',
+        ':app:processReleaseMainManifest'
+    ],
+    debugApkModules: ['app'],
+    androidTestModules: ['app'],
+    lintModules: ['app'],
+    unitTestTasks: ['app': 'testDebugUnitTest']
+)

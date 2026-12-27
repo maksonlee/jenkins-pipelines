@@ -56,6 +56,37 @@ class JobDefinitionTest(unittest.TestCase):
         self.assertIn(("web/calvinlee-portal", ["ci"], "calvinlee-portal", "web"), entries())
         self.assertIn("web/calvinlee-portal/deploy", STANDALONE.findall(DSL))
 
+    def test_a_eye_ci_and_alpha_release_keep_the_existing_internal_workflow(self):
+        folder = "android/phone-activity-observer"
+        repo = "phone-activity-observer"
+        self.assertIn((folder, ["ci", "release", "dependencies"], repo, "android"), entries())
+        self.assertIn(f"{folder}/alpha-release", STANDALONE.findall(DSL))
+        project = ROOT / "Jenkinsfile" / folder
+        ci = (project / "ci" / "Jenkinsfile").read_text(encoding="utf-8")
+        alpha = (project / "alpha-release" / "Jenkinsfile").read_text(encoding="utf-8")
+        internal = (project / "release" / "Jenkinsfile").read_text(encoding="utf-8")
+        dependencies = (project / "dependencies" / "Jenkinsfile").read_text(encoding="utf-8")
+        self.assertIn("androidCi(", ci)
+        self.assertIn("branch: 'main'", ci)
+        tasks = re.search(r"gradleTasks:\s*\[([^\]]+)\]", ci)
+        self.assertIsNotNone(tasks)
+        self.assertEqual(re.findall(r"'([^']+)'", tasks.group(1)), [
+            ":app:testDebugUnitTest", ":app:lintDebug", ":app:assembleDebug",
+            ":app:assembleDebugAndroidTest", ":app:processReleaseMainManifest",
+        ])
+        self.assertNotIn("deviceRunner", ci)
+        self.assertIn("androidRelease(", alpha)
+        self.assertIn(f"repo: '{repo}'", alpha)
+        self.assertIn("branch: 'main'", alpha)
+        self.assertIn("packageName: 'com.maksonlee.phoneactivityobserver'", alpha)
+        self.assertIn("tracks: ['alpha']", alpha)
+        self.assertIn("releaseStatuses: ['completed']", alpha)
+        self.assertIn("verifyUploadCertificate: true", alpha)
+        self.assertIn("publishListingsWithRelease: true", alpha)
+        self.assertIn("verifyInternalDraft: true", internal)
+        self.assertIn("updateDraftListing: true", internal)
+        self.assertNotIn("upgrade: true", dependencies)
+
     def test_ijing_learning_uses_debug_ci_and_publishes_its_listing_with_each_release(self):
         folder = "android/ijing-learning"
         self.assertIn((folder, ["ci", "release", "dependencies"], "ijing-learning", "android"), entries())
