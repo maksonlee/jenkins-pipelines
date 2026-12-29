@@ -1,4 +1,4 @@
-"""Advance phone Closed testing (alpha) to 100016 in one guarded edit; every other track stays unchanged."""
+"""Advance phone Closed testing (alpha) to 100017 in one guarded edit; every other track stays unchanged."""
 
 import hashlib
 import json
@@ -24,25 +24,25 @@ from verify_submission_artifacts import ArtifactVerificationError, load_release_
 
 PHONE_NOTES = [
     {"language": "en-US", "text": (
-        "A new look in light and dark for the app, the home-screen widget and the app icon. Budget cards show how "
-        "much of the budget is used and label saved or unavailable amounts."
+        "Connecting a budget is easier. Setup help opens a full online manual, spaces and line breaks around a pasted "
+        "key are removed, and the form says what is missing while Test connection is unavailable."
     )},
     {"language": "zh-TW", "text": (
-        "App、桌面小工具和 App 圖示換上新外觀，淺色和深色都有。預算卡片會用圖形顯示已使用的比例，並標示已儲存或無法取得的金額。"
+        "連接預算更容易了。「設定說明」可以開啟完整的線上手冊；貼上金鑰時會自動去掉前後的空格和換行；「測試連線」還不能按時，會說明缺少什麼。"
     )},
 ]
 PHONE_ALPHA = "alpha"
 PHONE_INTERNAL = "internal"
 WEAR_INTERNAL = "wear:internal"
-PHONE_VERSION_NAME = "1.0.15"
-# Phone 1.0.15 has the Midnight and Mint design and goes to Closed testing alone; Wear OS stays at 1.0.14.
-TRACKS = {PHONE_ALPHA: 100016}
+PHONE_VERSION_NAME = "1.0.16"
+# Phone 1.0.16 eases connecting a budget and goes to Closed testing alone; Wear OS stays at 1.0.14.
+TRACKS = {PHONE_ALPHA: 100017}
 FORM_FACTORS = {PHONE_ALPHA: "phone"}
 SIGNED_DIGEST_PARAMETERS = {PHONE_ALPHA: "SIGNED_PHONE_SHA256"}
-# The alpha-status run of android/cloud-cost-widgets/release #2 (2026-11-24) read phone Alpha 100009 as published,
+# The alpha-status run of android/cloud-cost-widgets/release #43 (2026-12-26) read phone Alpha 100016 as published,
 # #32 (2026-12-16) committed phone Internal 100015 (1.0.14) and #35 (2026-12-16) Wear OS Internal 200015 (1.0.14).
 # Both Internal testing tracks are guarded and left unchanged.
-PREDECESSORS = {PHONE_ALPHA: 100009}
+PREDECESSORS = {PHONE_ALPHA: 100016}
 UNCHANGED_TESTING = {PHONE_INTERNAL: 100015, WEAR_INTERNAL: 200015}
 RELEASE_NOTES = {PHONE_ALPHA: PHONE_NOTES}
 # Build #22's edit inventory also listed 1.0.4 on both Open testing tracks. Play Console shows the phone track
