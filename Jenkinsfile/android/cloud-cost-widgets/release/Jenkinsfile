@@ -29,18 +29,18 @@ pipeline {
     }
 
     environment {
-        // No release is pending: #45 submitted phone 1.0.16 (100017) to Closed testing (alpha) on 2026-12-29, so only
-        // alpha-status runs. Phone 1.0.14 (100015) and Wear OS 1.0.14 (200015) are on Internal testing and Production.
-        // To ship the next version, point the values below, the bundle verifiers and the Play tools at it, then set
-        // RELEASE_PENDING to 'true'; set it back to 'false' once no release is pending.
-        RELEASE_PENDING = 'false'
+        // Phone 1.0.17 (100018) is pending for Closed testing (alpha). Phone 1.0.14 (100015) and Wear OS 1.0.14
+        // (200015) are on Internal testing and Production and stay unchanged. To ship the next version, point the
+        // values below, the bundle verifiers and the Play tools at it. While RELEASE_PENDING is not 'true', only
+        // alpha-status runs; set it to 'false' once no release is pending.
+        RELEASE_PENDING = 'true'
         // The one submit mode this release accepts. It matches the track in play_publish.py.
         SUBMIT_MODE = 'alpha-submit'
-        // The last release: the phone shipped alone, so only the phone bundle was built, verified and submitted. production-submit does
+        // The phone ships alone, so only the phone bundle is built, verified and submitted. production-submit does
         // not use these values: play_promote.py names the bundles it promotes.
-        PRODUCT_SHA = 'b1cb35fb4a4cff4bab1584a9eab084795eba8d67'
-        PHONE_VERSION_NAME = '1.0.16'
-        PHONE_VERSION_CODE = '100017'
+        PRODUCT_SHA = '2073a44bfa75a50cb419868e434f3412afc21198'
+        PHONE_VERSION_NAME = '1.0.17'
+        PHONE_VERSION_CODE = '100018'
         RELEASE_TOOLS = 'Jenkinsfile/android/cloud-cost-widgets/release'
     }
 
@@ -220,7 +220,7 @@ python3 "$RELEASE_TOOLS/verify_submission_artifacts.py" signed-input/release-evi
                 // Shorter than the publisher's 30-minute limit on the age of the preflight's Play status read.
                 timeout(time: 25, unit: 'MINUTES') {
                     input message: "Submit phone ${env.PHONE_VERSION_NAME} (${env.PHONE_VERSION_CODE}) of " +
-                            "com.maksonlee.cloudcost.aws to Closed testing (alpha), replacing 100016? Source " +
+                            "com.maksonlee.cloudcost.aws to Closed testing (alpha), replacing 100017? Source " +
                             "${env.PRODUCT_SHA}, preflight build #${params.SIGNED_BUILD}, AAB SHA-256 " +
                             "${env.SIGNED_PHONE_SHA256}. Internal testing, Production and every Wear OS track stay unchanged."
                 }
@@ -259,7 +259,7 @@ python3 "$RELEASE_TOOLS/play_promote.py" submit release-evidence/alpha-status.js
             steps {
                 script {
                     writeFile file: 'release-evidence/release-sequencing.txt', text:
-                            'The requested release target is Closed testing (alpha) for the phone app, version 100016 to 100017.\n' +
+                            'The requested release target is Closed testing (alpha) for the phone app, version 100017 to 100018.\n' +
                             'Phone Internal testing 100015, phone Production 100015, Wear OS Internal testing 200015 and Wear OS Production 200015 stay unchanged.\n' +
                             'Open evidence includes intended review access, live AWS, physical devices, Play-installed pairing, and final listing and privacy declarations.\n'
                     writeFile file: 'release-evidence/alpha-submit.json', text:
