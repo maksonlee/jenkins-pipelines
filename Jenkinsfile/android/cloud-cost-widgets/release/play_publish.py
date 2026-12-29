@@ -1,4 +1,4 @@
-"""Advance phone Closed testing (alpha) to 100018 in one guarded edit; every other track stays unchanged."""
+"""Advance phone Closed testing (alpha) to 100019 in one guarded edit; every other track stays unchanged."""
 
 import hashlib
 import json
@@ -24,25 +24,25 @@ from verify_submission_artifacts import ArtifactVerificationError, load_release_
 
 PHONE_NOTES = [
     {"language": "en-US", "text": (
-        "Setup help now opens the online manual directly, so the setup steps are in one place. Reminders about safe "
-        "keys are next to the key fields."
+        "New: Set up with a computer. Run one command in AWS CloudShell and scan the QR code it shows. The app fills in "
+        "the budget and keys and tests the connection. The camera is used only for this, and images are not saved."
     )},
     {"language": "zh-TW", "text": (
-        "「設定說明」現在會直接開啟線上手冊，設定步驟都集中在同一個地方。使用金鑰的注意事項改放在金鑰欄位旁邊。"
+        "新功能「用電腦設定」：在 AWS CloudShell 執行一行指令，再用 App 掃描畫面上的 QR code，就會自動填入預算和金鑰並測試連線。相機只用來掃描，影像不會儲存。"
     )},
 ]
 PHONE_ALPHA = "alpha"
 PHONE_INTERNAL = "internal"
 WEAR_INTERNAL = "wear:internal"
-PHONE_VERSION_NAME = "1.0.17"
-# Phone 1.0.17 opens the online manual from Setup help and goes to Closed testing alone; Wear OS stays at 1.0.14.
-TRACKS = {PHONE_ALPHA: 100018}
+PHONE_VERSION_NAME = "1.0.18"
+# Phone 1.0.18 scans the setup code from a computer and goes to Closed testing alone; Wear OS stays at 1.0.14.
+TRACKS = {PHONE_ALPHA: 100019}
 FORM_FACTORS = {PHONE_ALPHA: "phone"}
 SIGNED_DIGEST_PARAMETERS = {PHONE_ALPHA: "SIGNED_PHONE_SHA256"}
-# The alpha-status run of android/cloud-cost-widgets/release #47 (2026-12-29) read phone Alpha 100017 as published,
+# The alpha-status run of android/cloud-cost-widgets/release #51 (2026-12-30) read phone Alpha 100018 as published,
 # #32 (2026-12-16) committed phone Internal 100015 (1.0.14) and #35 (2026-12-16) Wear OS Internal 200015 (1.0.14).
 # Both Internal testing tracks are guarded and left unchanged.
-PREDECESSORS = {PHONE_ALPHA: 100017}
+PREDECESSORS = {PHONE_ALPHA: 100018}
 UNCHANGED_TESTING = {PHONE_INTERNAL: 100015, WEAR_INTERNAL: 200015}
 RELEASE_NOTES = {PHONE_ALPHA: PHONE_NOTES}
 # Build #22's edit inventory also listed 1.0.4 on both Open testing tracks. Play Console shows the phone track

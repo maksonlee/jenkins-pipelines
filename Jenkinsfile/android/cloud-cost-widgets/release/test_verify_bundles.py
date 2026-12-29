@@ -107,12 +107,12 @@ class ReleaseArchiveTest(unittest.TestCase):
         tool.write_bytes(b'bundletool fixture')
         self.enterContext(patch.multiple(verifier, BUNDLETOOL=tool, BUNDLETOOL_SHA=verifier.sha256(tool)))
         self.enterContext(patch.dict('os.environ', {
-            'PRODUCT_SHA': self.source_commit, 'PHONE_VERSION_NAME': '1.0.17', 'PHONE_VERSION_CODE': '100018',
+            'PRODUCT_SHA': self.source_commit, 'PHONE_VERSION_NAME': '1.0.18', 'PHONE_VERSION_CODE': '100019',
         }))
 
     def verified(self, form_factor):
         self.assertEqual(form_factor, 'phone')
-        fields = verify_manifest(manifest('100018', '26', '36', version='1.0.17'), '1.0.17', '100018', 'phone')
+        fields = verify_manifest(manifest('100019', '26', '36', version='1.0.18'), '1.0.18', '100019', 'phone')
         return fields | {
             'sha256': verifier.sha256(self.bundles[form_factor]),
             'upload_certificate_sha256': self.upload_certificate,
@@ -121,17 +121,17 @@ class ReleaseArchiveTest(unittest.TestCase):
     def test_only_the_phone_bundle_is_released(self):
         self.assertEqual([entry[0] for entry in verifier.RELEASE_BUNDLES], ['phone'])
         self.assertEqual(verifier.RELEASE_BUNDLES[0][1], 'apps/aws/build/outputs/bundle/release/aws-release.aab')
-        self.assertEqual((verifier.PHONE_VERSION_NAME, verifier.PHONE_VERSION_CODE), ('1.0.17', '100018'))
+        self.assertEqual((verifier.PHONE_VERSION_NAME, verifier.PHONE_VERSION_CODE), ('1.0.18', '100019'))
 
     def test_the_phone_bundle_is_verified_and_archived(self):
         results = {form_factor: self.verified(form_factor) for form_factor in ('phone',)}
         with patch.object(verifier, 'verify_bundle', side_effect=lambda bundle, form_factor, *_: results[form_factor]) as verify:
             verifier.archive_release_bundles(self.root, self.evidence)
         self.assertEqual([call.args for call in verify.call_args_list], [
-            (self.bundles['phone'], 'phone', '1.0.17', '100018', self.upload_certificate),
+            (self.bundles['phone'], 'phone', '1.0.18', '100019', self.upload_certificate),
         ])
         archive = self.evidence / 'bundles'
-        names = {'phone': 'phone-1.0.17-100018.aab'}
+        names = {'phone': 'phone-1.0.18-100019.aab'}
         self.assertEqual({path.name for path in archive.iterdir()}, {*names.values(), 'SHA256SUMS'})
         for form_factor, name in names.items():
             self.assertEqual((archive / name).read_bytes(), self.bundles[form_factor].read_bytes())
