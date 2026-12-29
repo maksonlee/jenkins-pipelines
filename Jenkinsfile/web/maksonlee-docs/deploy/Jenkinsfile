@@ -1,0 +1,30 @@
+@Library('jenkins-shared-lib') _
+
+// Publish the selected commit's public/ directory through the static-site release workflow.
+staticSiteDeploy(
+    site: 'maksonlee-docs',
+    repo: 'maksonlee-docs',
+    url: 'https://docs.maksonlee.com',
+    directory: 'public',
+    statusChecks: [
+        '/': 200,
+        '/veil/': 200,
+        '/veil/zh-Hant/': 200,
+        '/veil/zh-Hans/': 200,
+        '/this-page-does-not-exist': 404,
+        '/check_site.py': 404,
+        '/manifest.sha256': 404,
+        '/release.json': 404
+    ],
+    sameFiles: [
+        '/': 'index.html',
+        '/veil/': 'veil/index.html',
+        '/veil/zh-Hant/': 'veil/zh-Hant/index.html',
+        '/veil/zh-Hans/': 'veil/zh-Hans/index.html',
+        '/docs.css': 'docs.css',
+        '/veil/account.css': 'veil/account.css',
+        '/veil/images/en/chats.webp': 'veil/images/en/chats.webp',
+        '/veil/images/zh-Hant/chats.webp': 'veil/images/zh-Hant/chats.webp',
+        '/veil/images/zh-Hans/chats.webp': 'veil/images/zh-Hans/chats.webp'
+    ]
+)

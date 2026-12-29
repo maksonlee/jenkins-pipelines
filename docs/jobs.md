@@ -64,11 +64,11 @@ Jobs that do not follow the layout yet:
   stops there and reports what is live; `stage-only` also unpacks the release beside the live one, builds
   Laravel's caches and runs `nginx -t`; `activate-production` asks for approval, renames the `current` link, reloads
   PHP-FPM, checks the public site and renames the link back if a check fails. It logs in with the agent's own SSH key.
-- `web/share-notes/deploy`, `web/readerplay/deploy` and `web/typing-practice/deploy`: the `staticSiteDeploy` step,
-  for a site that is static files in one directory. A Jenkinsfile passes the site name, repository, public URL,
-  where the files come from and the public checks; the pipeline is `vars/staticSiteDeploy.groovy` with
-  `resources/web/static-site-deploy.sh`, and the origin helper is `resources/web/static_site_release.py`, which
-  knows each site's directories by its name. `verify-only` builds the release from a commit on the branch and
+- `web/share-notes/deploy`, `web/readerplay/deploy`, `web/typing-practice/deploy` and `web/maksonlee-docs/deploy`
+  use `staticSiteDeploy` to deploy a directory of static files. Each Jenkinsfile passes the site name, repository,
+  public URL, file location and public checks. The pipeline uses `vars/staticSiteDeploy.groovy` and
+  `resources/web/static-site-deploy.sh`. The origin helper `resources/web/static_site_release.py` looks up the
+  directories by site name. `verify-only` builds the release from a commit on the branch and
   reports what is live; `stage-only` also unpacks it beside the site; `activate-production` asks for approval,
   copies the live files aside, syncs the release in by content, checks the public site (`statusChecks`: HTTP status
   per path; `sameFiles`: public bytes equal to the built file) and syncs the copy back if a check fails. A site that
@@ -90,6 +90,16 @@ Jobs that do not follow the layout yet:
     activation points the link there. The first release was deployed by hand on 2026-12-07 as
     `releases/d946db018545b0004a38`, whose files and receipts (`/var/www/typing-practice/recovery/`) the job leaves
     alone; it is the rollback target of the first activation and is never pruned.
+  - Both maksonlee-docs jobs require a commit on `main` and read access for the Jenkins checkout credential.
+    After the first checkout and webhook setup, pushes to `main` trigger `web/maksonlee-docs/ci`, which runs
+    `python3 -I -B check_site.py` in the pinned Python container with networking disabled. The manual deploy job
+    packages `public/` for `docs.maksonlee.com` on the shared app origin. Before running it, configure the nginx
+    virtual host to serve `/var/www/maksonlee-docs/current` and point `current` at an existing, readable site
+    directory under `/var/www/maksonlee-docs/releases/` for the initial rollback target. `verify-only` packages
+    the candidate and reads the live state from the origin. Use the same commit and the reported release ID
+    as `EXPECTED_RELEASE` for `stage-only` and `activate-production`. Staging stores the candidate in
+    `/var/www/maksonlee-docs/releases/<id>/site`. Activation requires manual approval, switches `current` to the
+    release, and restores the previous target if the public status or file checks fail.
   A new static site needs an entry in `SITES` of the origin helper and a Jenkinsfile.
 - `web/veil-backend/deploy`: its own Jenkinsfile, image (the CI toolchain plus the aarch64 cross-compiler) and
   origin helper. Like the CI's, the image installs Debian packages from the archive snapshot its base image was built
@@ -124,9 +134,9 @@ Jobs that do not follow the layout yet:
   retained data to be fresh and complete and travel-time health to stay exactly that failure or recover; anything
   else still rolls back (the repository's `docs/SQL_DATABASE_OPERATIONS.md`). The approval message names it.
 - **Old staged releases.** `web/hongyu-portal/deploy`, `web/share-notes/deploy`, `web/readerplay/deploy`,
-  `web/typing-practice/deploy` and `web/veil-backend/deploy` prune after every staging and activation: besides the
-  live release and the one just staged or activated (for hongyu and typing-practice also the rollback target, and
-  for hongyu the release that holds `.env`), the newest five
+  `web/typing-practice/deploy`, `web/maksonlee-docs/deploy` and `web/veil-backend/deploy` prune after every staging
+  and activation. Besides the live release and the one just staged or activated, hongyu, typing-practice and
+  maksonlee-docs keep the rollback target. Hongyu also keeps the release that holds `.env`. The newest five
   stay and older ones are removed. The result lists them as `pruned`. piano-practice and taiwan-bus keep their own
   rules.
 - `backstage/homelab-backstage-main-ci`: builds the homelab-backstage image and pushes it to Harbor.

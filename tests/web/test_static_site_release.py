@@ -244,6 +244,31 @@ class CalvinleeSiteTest(unittest.TestCase):
         self.assertEqual(ops.tree_manifest(self.live), before)
 
 
+class DocumentationSiteTest(unittest.TestCase):
+    def test_docs_origin_uses_a_link_into_the_release_store(self):
+        origin = ops.Origin('maksonlee-docs')
+        self.assertTrue(origin.link)
+        self.assertEqual(origin.live, Path('/var/www/maksonlee-docs/current'))
+        self.assertEqual(origin.store, Path('/var/www/maksonlee-docs/releases'))
+        self.assertEqual(origin.owner, 'root:root')
+
+    def test_package_refuses_a_missing_guide_page(self):
+        guide = 'veil/zh-Hant/index.html'
+        self.assertIn(guide, ops.SITES['maksonlee-docs']['required'])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tree = root / 'public'
+            for name in ops.SITES['maksonlee-docs']['required']:
+                path = tree / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f'Public {name}\n')
+
+            ops.package('maksonlee-docs', tree, COMMIT, root / 'output')
+            (tree / guide).unlink()
+            with self.assertRaisesRegex(ops.ReleaseError, r'The release has no veil/zh-Hant/index\.html'):
+                ops.package('maksonlee-docs', tree, COMMIT, root / 'missing')
+
+
 class LinkedSiteTest(unittest.TestCase):
     """typing-practice: nginx serves the link `current`, which first points at a release deployed by hand."""
 

@@ -105,7 +105,19 @@ class StaticSiteDeployTest(Workspace):
         self.assertNotIn("githubPush", STEP)
         jobs = [p for p in (ROOT / "Jenkinsfile").rglob("Jenkinsfile") if "staticSiteDeploy(" in p.read_text(encoding="utf-8")]
         self.assertEqual(sorted(p.parent.parent.name for p in jobs),
-                         ["calvinlee-portal", "readerplay", "share-notes", "typing-practice"])
+                         ["calvinlee-portal", "maksonlee-docs", "readerplay", "share-notes", "typing-practice"])
+
+    def test_docs_job_checks_the_published_routes(self):
+        job = (ROOT / "Jenkinsfile/web/maksonlee-docs/deploy/Jenkinsfile").read_text(encoding="utf-8")
+        settings, marker, same_files = job.partition("sameFiles: [")
+        self.assertTrue(marker)
+        for line in ("site: 'maksonlee-docs'", "repo: 'maksonlee-docs'", "url: 'https://docs.maksonlee.com'",
+                     "directory: 'public'", "'/this-page-does-not-exist': 404", "'/check_site.py': 404",
+                     "'/manifest.sha256': 404", "'/release.json': 404"):
+            self.assertIn(line, settings)
+        for directory in ("/", "/veil/", "/veil/zh-Hant/", "/veil/zh-Hans/"):
+            self.assertIn(f"'{directory}': 200", settings)
+            self.assertIn(f"'{directory}': '{directory.lstrip('/')}index.html'", same_files)
 
     def test_activation_checks_the_public_site_and_fails_closed(self):
         built = "built bytes\n"
@@ -223,6 +235,28 @@ class TrackedPublicDeployTest(Workspace):
                            SITE_TRACKED_PUBLIC="false", SITE_DIRECTORY="public")
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assertEqual([p.name for p in (self.workspace / "build/site").iterdir()], ["index.html"])
+
+    def test_docs_extracts_only_the_public_directory_from_the_selected_commit(self):
+        directory = self.source / "public"
+        published = {"index.html": b"Documentation home\n", "veil/zh-Hant/index.html": b"Guide\n"}
+        for name, content in published.items():
+            path = directory / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        (self.source / "README.md").write_text("Repository documentation\n")
+        self.git("add", ".")
+        self.git("commit", "--quiet", "-m", "Add the public directory")
+        commit = self.git("rev-parse", "HEAD")
+        (directory / "index.html").write_text("Later home page\n")
+        self.git("commit", "--quiet", "-am", "Update the home page")
+        (directory / "preview.html").write_text("Untracked local preview\n")
+
+        result = self.step("extract", commit, SITE_NAME="maksonlee-docs",
+                           SITE_TRACKED_PUBLIC="false", SITE_DIRECTORY="public")
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        tree = self.workspace / "build/site"
+        self.assertEqual({path.relative_to(tree).as_posix(): path.read_bytes()
+                          for path in tree.rglob("*") if path.is_file()}, published)
 
 
 class NpmWebBuildTest(Workspace):

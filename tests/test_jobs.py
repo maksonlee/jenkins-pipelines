@@ -56,6 +56,24 @@ class JobDefinitionTest(unittest.TestCase):
         self.assertIn(("web/calvinlee-portal", ["ci"], "calvinlee-portal", "web"), entries())
         self.assertIn("web/calvinlee-portal/deploy", STANDALONE.findall(DSL))
 
+    def test_maksonlee_docs_has_offline_push_ci_and_manual_deploy(self):
+        folder = "web/maksonlee-docs"
+        self.assertIn((folder, ["ci"], "maksonlee-docs", "web"), entries())
+        self.assertIn(f"{folder}/deploy", STANDALONE.findall(DSL))
+        project = ROOT / "Jenkinsfile" / folder
+        ci = (project / "ci" / "Jenkinsfile").read_text(encoding="utf-8")
+        deploy = (project / "deploy" / "Jenkinsfile").read_text(encoding="utf-8")
+        self.assertIn("githubPush()", ci)
+        self.assertIn("branch: 'main'", ci)
+        self.assertIn("git@github.com:maksonlee/maksonlee-docs.git", ci)
+        self.assertIn("buildContainer.resourceArgs()", ci)
+        self.assertIn("--network none", ci)
+        self.assertIn("docker.image(buildImages.python()).inside", ci)
+        self.assertIn("cd source && python3 -I -B check_site.py", ci)
+        self.assertNotIn("staticSiteDeploy(", ci)
+        self.assertIn("staticSiteDeploy(", deploy)
+        self.assertNotRegex(deploy, r"\b(?:triggers\s*\{|(?:githubPush|pollSCM|cron)\s*\()")
+
     def test_a_eye_ci_and_alpha_release_keep_the_existing_internal_workflow(self):
         folder = "android/phone-activity-observer"
         repo = "phone-activity-observer"

@@ -34,6 +34,13 @@ SITES = {
         'live': '/var/www/html/readerplay', 'store': '/var/www/html/readerplay-releases', 'owner': 'root:root',
         'required': ('index.html', 'home.js', 'home.css', 'sw.js'),
     },
+    'maksonlee-docs': {
+        'live': '/var/www/maksonlee-docs/current', 'store': '/var/www/maksonlee-docs/releases', 'owner': 'root:root',
+        'required': ('index.html', 'docs.css', 'docs.svg', 'veil/index.html', 'veil/zh-Hant/index.html',
+                     'veil/zh-Hans/index.html', 'veil/account.css', 'veil/apple-touch-icon.png',
+                     'veil/favicon.ico', 'veil/icon.svg'),
+        'link': True,
+    },
     'calvinlee-portal': {
         'live': '/var/www/html/calvinlee', 'store': '/var/www/calvinlee-releases', 'owner': 'www-data:www-data',
         # The public pages and asset types match the portal's scripts/preview.py.

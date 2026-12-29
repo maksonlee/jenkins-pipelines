@@ -1,0 +1,46 @@
+@Library('jenkins-shared-lib') _
+
+pipeline {
+    agent { label 'ssh-agent-with-docker' }
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        skipDefaultCheckout()
+        timeout(time: 20, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '30', artifactNumToKeepStr: '10'))
+    }
+
+    triggers {
+        githubPush()
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                deleteDir()
+                dir('source') {
+                    git branch: 'main', credentialsId: 'vault-github-ssh',
+                            url: 'git@github.com:maksonlee/maksonlee-docs.git'
+                }
+            }
+        }
+
+        stage('Check site offline') {
+            steps {
+                script {
+                    def args = buildContainer.resourceArgs() + ['--network none']
+                    docker.image(buildImages.python()).inside(args.join(' ')) {
+                        sh 'cd source && python3 -I -B check_site.py'
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        cleanup {
+            cleanWs(deleteDirs: true, notFailBuild: true)
+        }
+    }
+}
