@@ -6,6 +6,7 @@ import tempfile
 import unittest
 import importlib.util
 from pathlib import Path
+from unittest.mock import patch
 
 _SPEC = importlib.util.spec_from_file_location(
     'static_site_release', Path(__file__).resolve().parents[2] / 'resources/web/static_site_release.py')
@@ -245,12 +246,42 @@ class CalvinleeSiteTest(unittest.TestCase):
 
 
 class DocumentationSiteTest(unittest.TestCase):
+    SETUP_SCRIPT = 'cloud-spend/cloud_spend_setup.py'
+
+    def site(self, tree):
+        for name in ops.SITES['maksonlee-docs']['required']:
+            path = tree / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(f'Public {name}\n'.encode())
+        return tree
+
     def test_docs_origin_uses_a_link_into_the_release_store(self):
         origin = ops.Origin('maksonlee-docs')
         self.assertTrue(origin.link)
         self.assertEqual(origin.live, Path('/var/www/maksonlee-docs/current'))
         self.assertEqual(origin.store, Path('/var/www/maksonlee-docs/releases'))
         self.assertEqual(origin.owner, 'root:root')
+
+    def test_package_and_origin_reject_a_changed_setup_script(self):
+        pin = ops.SITES['maksonlee-docs']['requiredDigests']
+        self.assertEqual(pin, {
+            self.SETUP_SCRIPT: '402497414acb88160a489b084f315753574a0f3329a22344df174b6065cfaf94',
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            candidate = root / 'candidate'
+            tree = self.site(candidate / 'site')
+            script = tree / self.SETUP_SCRIPT
+            digest = ops.file_digest(script)
+            script.write_bytes(script.read_bytes().replace(b'\n', b'\r\n'))
+            identifier = ops.release_id(COMMIT, ops.tree_manifest(tree))
+            origin = ops.Origin('maksonlee-docs', root / 'current', root / 'releases', root / 'lock',
+                                privileged=False)
+            with patch.dict(pin, {self.SETUP_SCRIPT: digest}):
+                with self.assertRaisesRegex(ops.ReleaseError, 'does not match the reviewed SHA-256'):
+                    ops.package('maksonlee-docs', tree, COMMIT, root / 'output')
+                with self.assertRaisesRegex(ops.ReleaseError, 'does not match the reviewed SHA-256'):
+                    origin.verify(candidate, identifier, COMMIT)
 
     def test_package_refuses_a_missing_documentation_file(self):
         expected = (
@@ -259,26 +290,26 @@ class DocumentationSiteTest(unittest.TestCase):
             'cloud-spend/zh-Hant/index.html',
             'cloud-spend/guide.css',
             'cloud-spend/icon.png',
+            'cloud-spend/copy.js',
+            self.SETUP_SCRIPT,
         )
-        required = ops.SITES['maksonlee-docs']['required']
+        settings = ops.SITES['maksonlee-docs']
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            tree = root / 'public'
-            for name in required:
-                path = tree / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(f'Public {name}\n')
-
-            ops.package('maksonlee-docs', tree, COMMIT, root / 'output')
-            for name in expected:
-                with self.subTest(missing=name):
-                    self.assertIn(name, required)
-                    path = tree / name
-                    path.unlink()
-                    with self.assertRaises(ops.ReleaseError) as failure:
-                        ops.package('maksonlee-docs', tree, COMMIT, root / 'missing')
-                    self.assertEqual(str(failure.exception), f'The release has no {name}')
-                    path.write_text(f'Public {name}\n')
+            tree = self.site(root / 'public')
+            digest = ops.file_digest(tree / self.SETUP_SCRIPT)
+            with patch.dict(settings['requiredDigests'], {self.SETUP_SCRIPT: digest}):
+                ops.package('maksonlee-docs', tree, COMMIT, root / 'output')
+                for name in expected:
+                    with self.subTest(missing=name):
+                        self.assertIn(name, settings['required'])
+                        path = tree / name
+                        fixture = path.read_bytes()
+                        path.unlink()
+                        with self.assertRaises(ops.ReleaseError) as failure:
+                            ops.package('maksonlee-docs', tree, COMMIT, root / 'missing')
+                        self.assertEqual(str(failure.exception), f'The release has no {name}')
+                        path.write_bytes(fixture)
 
 
 class LinkedSiteTest(unittest.TestCase):

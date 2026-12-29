@@ -39,7 +39,11 @@ SITES = {
         'required': ('index.html', 'docs.css', 'docs.svg', 'veil/index.html', 'veil/zh-Hant/index.html',
                      'veil/zh-Hans/index.html', 'veil/account.css', 'veil/apple-touch-icon.png',
                      'veil/favicon.ico', 'veil/icon.svg', 'cloud-spend/index.html',
-                     'cloud-spend/zh-Hant/index.html', 'cloud-spend/guide.css', 'cloud-spend/icon.png'),
+                     'cloud-spend/zh-Hant/index.html', 'cloud-spend/guide.css', 'cloud-spend/icon.png',
+                     'cloud-spend/copy.js', 'cloud-spend/cloud_spend_setup.py'),
+        'requiredDigests': {
+            'cloud-spend/cloud_spend_setup.py': '402497414acb88160a489b084f315753574a0f3329a22344df174b6065cfaf94',
+        },
         'link': True,
     },
     'calvinlee-portal': {
@@ -128,6 +132,8 @@ def is_public_file(settings, name):
 
 
 def check_public_files(settings, entries):
+    for name, digest in settings.get('requiredDigests', {}).items():
+        require(entries.get(name) == digest, f'{name} does not match the reviewed SHA-256')
     if 'publicAssetExtensions' in settings:
         for name in entries:
             require(is_public_file(settings, name), f'Non-public file in release: {name!r}')

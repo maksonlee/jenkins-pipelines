@@ -118,7 +118,8 @@ class StaticSiteDeployTest(Workspace):
         for directory in ("/", "/veil/", "/veil/zh-Hant/", "/veil/zh-Hans/", "/cloud-spend/", "/cloud-spend/zh-Hant/"):
             self.assertIn(f"'{directory}': 200", settings)
             self.assertIn(f"'{directory}': '{directory.lstrip('/')}index.html'", same_files)
-        for asset in ("cloud-spend/guide.css", "cloud-spend/icon.png"):
+        for asset in ("cloud-spend/cloud_spend_setup.py", "cloud-spend/copy.js", "cloud-spend/guide.css",
+                      "cloud-spend/icon.png"):
             self.assertIn(f"'/{asset}': 200", settings)
             self.assertIn(f"'/{asset}': '{asset}'", same_files)
 
