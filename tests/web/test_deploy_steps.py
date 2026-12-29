@@ -115,9 +115,12 @@ class StaticSiteDeployTest(Workspace):
                      "directory: 'public'", "'/this-page-does-not-exist': 404", "'/check_site.py': 404",
                      "'/manifest.sha256': 404", "'/release.json': 404"):
             self.assertIn(line, settings)
-        for directory in ("/", "/veil/", "/veil/zh-Hant/", "/veil/zh-Hans/"):
+        for directory in ("/", "/veil/", "/veil/zh-Hant/", "/veil/zh-Hans/", "/cloud-spend/", "/cloud-spend/zh-Hant/"):
             self.assertIn(f"'{directory}': 200", settings)
             self.assertIn(f"'{directory}': '{directory.lstrip('/')}index.html'", same_files)
+        for asset in ("cloud-spend/guide.css", "cloud-spend/icon.png"):
+            self.assertIn(f"'/{asset}': 200", settings)
+            self.assertIn(f"'/{asset}': '{asset}'", same_files)
 
     def test_activation_checks_the_public_site_and_fails_closed(self):
         built = "built bytes\n"

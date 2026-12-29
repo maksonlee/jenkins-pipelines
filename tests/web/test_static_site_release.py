@@ -252,21 +252,33 @@ class DocumentationSiteTest(unittest.TestCase):
         self.assertEqual(origin.store, Path('/var/www/maksonlee-docs/releases'))
         self.assertEqual(origin.owner, 'root:root')
 
-    def test_package_refuses_a_missing_guide_page(self):
-        guide = 'veil/zh-Hant/index.html'
-        self.assertIn(guide, ops.SITES['maksonlee-docs']['required'])
+    def test_package_refuses_a_missing_documentation_file(self):
+        expected = (
+            'veil/zh-Hant/index.html',
+            'cloud-spend/index.html',
+            'cloud-spend/zh-Hant/index.html',
+            'cloud-spend/guide.css',
+            'cloud-spend/icon.png',
+        )
+        required = ops.SITES['maksonlee-docs']['required']
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             tree = root / 'public'
-            for name in ops.SITES['maksonlee-docs']['required']:
+            for name in required:
                 path = tree / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(f'Public {name}\n')
 
             ops.package('maksonlee-docs', tree, COMMIT, root / 'output')
-            (tree / guide).unlink()
-            with self.assertRaisesRegex(ops.ReleaseError, r'The release has no veil/zh-Hant/index\.html'):
-                ops.package('maksonlee-docs', tree, COMMIT, root / 'missing')
+            for name in expected:
+                with self.subTest(missing=name):
+                    self.assertIn(name, required)
+                    path = tree / name
+                    path.unlink()
+                    with self.assertRaises(ops.ReleaseError) as failure:
+                        ops.package('maksonlee-docs', tree, COMMIT, root / 'missing')
+                    self.assertEqual(str(failure.exception), f'The release has no {name}')
+                    path.write_text(f'Public {name}\n')
 
 
 class LinkedSiteTest(unittest.TestCase):

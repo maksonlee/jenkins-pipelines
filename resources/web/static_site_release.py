@@ -38,7 +38,8 @@ SITES = {
         'live': '/var/www/maksonlee-docs/current', 'store': '/var/www/maksonlee-docs/releases', 'owner': 'root:root',
         'required': ('index.html', 'docs.css', 'docs.svg', 'veil/index.html', 'veil/zh-Hant/index.html',
                      'veil/zh-Hans/index.html', 'veil/account.css', 'veil/apple-touch-icon.png',
-                     'veil/favicon.ico', 'veil/icon.svg'),
+                     'veil/favicon.ico', 'veil/icon.svg', 'cloud-spend/index.html',
+                     'cloud-spend/zh-Hant/index.html', 'cloud-spend/guide.css', 'cloud-spend/icon.png'),
         'link': True,
     },
     'calvinlee-portal': {

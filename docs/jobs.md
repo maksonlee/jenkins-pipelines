@@ -99,7 +99,9 @@ Jobs that do not follow the layout yet:
     the candidate and reads the live state from the origin. Use the same commit and the reported release ID
     as `EXPECTED_RELEASE` for `stage-only` and `activate-production`. Staging stores the candidate in
     `/var/www/maksonlee-docs/releases/<id>/site`. Activation requires manual approval, switches `current` to the
-    release, and restores the previous target if the public status or file checks fail.
+    release, and restores the previous target if the public status or file checks fail. Candidates must contain
+    the English and Traditional Chinese Cloud Spend for AWS guides, their shared stylesheet, and the app icon.
+    After activation, the job checks HTTP status and release bytes for these four paths alongside the Veil checks.
   A new static site needs an entry in `SITES` of the origin helper and a Jenkinsfile.
 - `web/veil-backend/deploy`: its own Jenkinsfile, image (the CI toolchain plus the aarch64 cross-compiler) and
   origin helper. Like the CI's, the image installs Debian packages from the archive snapshot its base image was built
