@@ -1,4 +1,4 @@
-"""Advance Wear OS Internal testing to 200016 in one guarded edit; every other track stays unchanged."""
+"""Advance phone Closed testing (alpha) to 100020 in one guarded edit; every other track stays unchanged."""
 
 import hashlib
 import json
@@ -22,39 +22,41 @@ from play_submission_preflight import (
 from verify_submission_artifacts import ArtifactVerificationError, load_release_bundles, read_archive
 
 
-WEAR_NOTES = [
+PHONE_NOTES = [
     {"language": "en-US", "text": (
-        "A new look for the watch app, the Tile and the app icon. The budget list now says when an amount is saved "
-        "data, such as Stale or Offline."
+        "Fixes: the setup form can be scrolled to its end while the keyboard is open. New keys for one budget no "
+        "longer replace the keys of other budgets. Adding a budget that is already in the app updates it. Saving "
+        "after a passed connection test updates the amount. Very small amounts are shown. Exit demo removes both "
+        "sample budgets. The widget always shows the date of its amount."
     )},
     {"language": "zh-TW", "text": (
-        "手錶 App、資訊方塊和 App 圖示換上新外觀。預算清單會標示已儲存的金額，例如「資料過舊」或「離線」。"
+        "修正：鍵盤開啟時，設定表單可以捲到最底。為一筆預算換新金鑰，不再影響其他預算的金鑰。重複新增同一筆預算時，會更新原本那筆。連線測試通過後儲存，金額會一起更新。極小的金額也能顯示。「結束示範」會移除兩筆範例預算。桌面小工具一律顯示金額的擷取日期。"
     )},
 ]
 PHONE_ALPHA = "alpha"
 PHONE_INTERNAL = "internal"
 WEAR_INTERNAL = "wear:internal"
-WEAR_VERSION_NAME = "1.0.15"
-# Wear OS 1.0.15 has the Midnight and Mint design and ships alone; the phone stays at 1.0.18.
-TRACKS = {WEAR_INTERNAL: 200016}
-FORM_FACTORS = {WEAR_INTERNAL: "wear"}
-SIGNED_DIGEST_PARAMETERS = {WEAR_INTERNAL: "SIGNED_WEAR_SHA256"}
-# The alpha-status run of android/cloud-cost-widgets/release #57 (2026-12-30) read phone Alpha 100019 (1.0.18), phone
-# Internal 100015 (1.0.14) and Wear OS Internal 200015 (1.0.14) as published. The phone tracks are guarded and left
-# unchanged.
-PREDECESSORS = {WEAR_INTERNAL: 200015}
-UNCHANGED_PHONE = {PHONE_ALPHA: 100019, PHONE_INTERNAL: 100015}
-RELEASE_NOTES = {WEAR_INTERNAL: WEAR_NOTES}
+PHONE_VERSION_NAME = "1.0.19"
+# Phone 1.0.19 has fixes only and goes to Closed testing alone; Wear OS stays at 1.0.15.
+TRACKS = {PHONE_ALPHA: 100020}
+FORM_FACTORS = {PHONE_ALPHA: "phone"}
+SIGNED_DIGEST_PARAMETERS = {PHONE_ALPHA: "SIGNED_PHONE_SHA256"}
+# The alpha-status run of android/cloud-cost-widgets/release #75 (2026-12-30) read phone Alpha 100019 (1.0.18), phone
+# Internal 100015 (1.0.14) and Wear OS Internal 200016 (1.0.15) as published. Both Internal testing tracks are guarded
+# and left unchanged.
+PREDECESSORS = {PHONE_ALPHA: 100019}
+UNCHANGED_TESTING = {PHONE_INTERNAL: 100015, WEAR_INTERNAL: 200016}
+RELEASE_NOTES = {PHONE_ALPHA: PHONE_NOTES}
 # Build #22's edit inventory also listed 1.0.4 on both Open testing tracks. Play Console shows the phone track
 # paused with that release superseded and the Wear OS track inactive. This release leaves both unchanged.
 INACTIVE_OPEN_TESTING = {"beta": 100005, "wear:beta": 200005}
-# Release #56 (2026-12-30) promoted phone 100019 to Production, and #57 read Wear OS Production at 200015. Both stay
-# unchanged here; Wear OS Production moves to 200016 in a later production-submit run.
-UNCHANGED_PRODUCTION = {"production": 100019, "wear:production": 200015}
-EXPECTED_ACTIVE = {**UNCHANGED_PHONE, **INACTIVE_OPEN_TESTING, **UNCHANGED_PRODUCTION, **PREDECESSORS}
+# Release #56 (2026-12-30) promoted phone 100019 to Production and #62 (2026-12-30) Wear OS 200016. Both stay unchanged
+# here. Play refuses this commit while it still reviews #62.
+UNCHANGED_PRODUCTION = {"production": 100019, "wear:production": 200016}
+EXPECTED_ACTIVE = {**UNCHANGED_TESTING, **INACTIVE_OPEN_TESTING, **UNCHANGED_PRODUCTION, **PREDECESSORS}
 # The tracks whose lifecycle the archived status read covers; all of them hold a release. The others, including
 # both Production tracks, are proven by the fresh edit inventory, which is compared exactly before any write.
-GUARDED_TRACKS = (*UNCHANGED_PHONE, *TRACKS)
+GUARDED_TRACKS = (*UNCHANGED_TESTING, *TRACKS)
 REPORTED_TRACKS = {
     f"{prefix}{name}" for prefix in ("", "wear:") for name in ("production", "beta", "alpha", "internal")
 }
@@ -490,7 +492,7 @@ def run_publish(input_directory, encoded, release_inputs):
         "package_name": PACKAGE_NAME,
         "source_sha": None,
         "source_pipeline_sha": None,
-        "version_names": {"wear": WEAR_VERSION_NAME},
+        "version_names": {"phone": PHONE_VERSION_NAME},
         "build_number": None,
         "candidates": {track: {"version_code": code, "sha256": None} for track, code in TRACKS.items()},
         "predecessor_version_codes": dict(PREDECESSORS),
