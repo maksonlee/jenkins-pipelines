@@ -1,4 +1,4 @@
-"""Promote the phone bundle on Closed testing to Production, with the phone's listing graphics, in one guarded edit.
+"""Promote the Wear OS bundle on Internal testing to Production, with the watch screenshots, in one guarded edit.
 
 `check` opens an edit, proves Play's bundle catalog, track inventory and store listing, deletes the edit and writes the
 approval text. `submit` repeats the proof in a new edit, stages the Production release and the listing graphics, reads
@@ -26,73 +26,56 @@ from play_submission_preflight import (
 )
 
 
-PHONE_NOTES = [
+WEAR_NOTES = [
     {"language": "en-US", "text": (
-        "A new look, light and dark, for the app, the home-screen widget and the app icon. A ring shows how much of the "
-        "budget is used.\n\n"
-        "New: Set up with a computer. Run one command in AWS CloudShell and scan the QR code it shows to fill in the "
-        "budget and keys. The camera is used only for this, and images are not saved.\n\n"
-        "Setup help now opens the online manual."
+        "A new look for the watch app, the Tile and the app icon. The budget list now says when an amount is saved "
+        "data, such as Stale or Offline."
     )},
     {"language": "zh-TW", "text": (
-        "App、桌面小工具和 App 圖示換上新外觀，淺色和深色都有，並用圓環顯示預算已使用的比例。\n\n"
-        "新功能「用電腦設定」：在 AWS CloudShell 執行一行指令，再用 App 掃描畫面上的 QR code，就會自動填入預算和金鑰。相機只用來掃描，影像不會儲存。\n\n"
-        "「設定說明」現在會開啟線上手冊。"
+        "手錶 App、資訊方塊和 App 圖示換上新外觀。預算清單會標示已儲存的金額，例如「資料過舊」或「離線」。"
     )},
 ]
 PRODUCTION = "production"
 WEAR_PRODUCTION = "wear:production"
-SOURCE_SHA = "2f3be4335318ae253a5038d5b3dd14200388d75d"
-# Phone 1.0.18 has the new design and the setup with a computer and replaces 1.0.14 (100015); Wear OS stays at 1.0.14
-# (200015) on Production.
-TRACKS = {PRODUCTION: 100019}
-VERSION_NAMES = {PRODUCTION: "1.0.18"}
-FORM_FACTOR_NAMES = {PRODUCTION: "phone"}
-# Production users update from 1.0.14, so the notes cover 1.0.15 to 1.0.18.
-RELEASE_NOTES = {PRODUCTION: PHONE_NOTES}
-# Release #52 built, signed and verified the phone bundle from SOURCE_SHA and #53 (2026-12-30) committed it to Closed
-# testing. This is the digest #52 archived.
+SOURCE_SHA = "f73accbc1255b0899e406d8e15dccf0a83d019b7"
+# Wear OS 1.0.15 has the Midnight and Mint design and replaces 1.0.14 (200015); the phone stays at 1.0.18 (100019) on
+# Production.
+TRACKS = {WEAR_PRODUCTION: 200016}
+VERSION_NAMES = {WEAR_PRODUCTION: "1.0.15"}
+FORM_FACTOR_NAMES = {WEAR_PRODUCTION: "Wear OS"}
+# Production users update from 1.0.14 and get the notes Wear OS Internal testing has for 1.0.15.
+RELEASE_NOTES = {WEAR_PRODUCTION: WEAR_NOTES}
+# Release #59 built, signed and verified the Wear OS bundle from SOURCE_SHA and #60 (2026-12-30) committed it to
+# Internal testing. This is the digest #59 archived.
 BUNDLE_SHA256 = {
-    100019: "832490e1c18f9f0ca5999ee6aefa903f74dd3d4e914fc99ec04ec0fde640c4dd",
+    200016: "54188505445eb9aa4a7f9bd82aacc8eeb1bc7e02ef58cfa3218431059158b0f6",
 }
-BUILT_BY = {PRODUCTION: (52, 53)}
-# Release #33 (2026-12-16) committed 100015 to phone Production. The promotion replaces it.
-PREDECESSORS = {PRODUCTION: 100015}
-# Every track that holds a release before the promotion. #55 (2026-12-30) read 100019 as published on Closed testing,
-# and #37 (2026-12-16) found 200015 on Wear OS Production, which stays unchanged. The Open testing tracks are inactive
-# but still list 1.0.4, as the internal publisher records.
+BUILT_BY = {WEAR_PRODUCTION: (59, 60)}
+# #57 (2026-12-30) read 200015 as published on Wear OS Production. The promotion replaces it.
+PREDECESSORS = {WEAR_PRODUCTION: 200015}
+# Every track that holds a release before the promotion. #56 (2026-12-30) committed 100019 to phone Production, which
+# stays unchanged. The Open testing tracks are inactive but still list 1.0.4, as the internal publisher records.
 EXPECTED_ACTIVE = {
-    "alpha": 100019, "internal": 100015, "wear:internal": 200015, "beta": 100005, "wear:beta": 200005,
-    WEAR_PRODUCTION: 200015, **PREDECESSORS,
+    "alpha": 100019, "internal": 100015, "wear:internal": 200016, "beta": 100005, "wear:beta": 200005,
+    PRODUCTION: 100019, **PREDECESSORS,
 }
-# The archived lifecycle read must show the promoted bundle published on Closed testing.
-SOURCE_TRACKS = {PRODUCTION: "alpha"}
-# The phone's listing graphics at LISTING_SHA in the app repository. Play lists each file's SHA-256, in display order.
-LISTING_SHA = "6ff51f330e34c3dc61d80c33300a65bde727224e"
+# The archived lifecycle read must show the promoted bundle published on Internal testing.
+SOURCE_TRACKS = {WEAR_PRODUCTION: "wear:internal"}
+# The watch's listing graphics at LISTING_SHA in the app repository. Play lists each file's SHA-256, in display order.
+LISTING_SHA = "199d9c02cfb7d4674dd9d38808e19db046957a44"
 LISTING_LANGUAGE = "en-US"
 LISTING_IMAGES = {
-    "icon": [
-        ("store/aws/artwork/play-icon-512.png", "653b402f2ce363e99df876acb16ccee18a938452eea63cc2f860f45aa49b30ae"),
-    ],
-    "featureGraphic": [
-        ("store/aws/artwork/en-US/feature-graphic-1024x500.png",
-         "5845131c759f7cf6d052a006e6256aa68d0798aed32473cb2e40c0549e6ad97a"),
-    ],
-    "phoneScreenshots": [
-        ("store/aws/screenshots/en-US/phone-1-budgets.png",
-         "8b5304b9e8d5d2f7cb4b512e2b688158b0d2b75b894fbb7888fcb1a930a102e6"),
-        ("store/aws/screenshots/en-US/phone-2-widgets.png",
-         "a545b435c33a50128ad4b6363e4215034483c82a4d60e2d5efdf2c7dd798bedc"),
-        ("store/aws/screenshots/en-US/phone-3-details.png",
-         "6de5fc2a81b2e62b1d38faa43e4bb88873612fbc2da65b361674424a58e92c75"),
-        ("store/aws/screenshots/en-US/phone-4-dark.png",
-         "2e7968b74c65a6bfc504cb914c83108a155dfa908ea50ec12f463cacb75d1fb4"),
-        ("store/aws/screenshots/en-US/phone-5-settings.png",
-         "b93dc60ed7bc728b1e3e92271a34a923ce8a14eb46d7a2a067e7dcd7fa1157b4"),
+    "wearScreenshots": [
+        ("store/aws/screenshots/en-US/watch-1-budgets.png",
+         "052d05f8b05d9b9e50daf515896e2007357b0265a83c165826446bb3d8135513"),
+        ("store/aws/screenshots/en-US/watch-2-details.png",
+         "d1ee4d428c741d07f35a0dcac3d64c313e0dfcefa6f0e9a7eaad160fa90ea564"),
+        ("store/aws/screenshots/en-US/watch-3-tile.png",
+         "aba80cc0ccb49141d7f4f697d2dbf0d71e0bd313b6e3ab722736c04d17e16313"),
     ],
 }
-# The watch screenshots show Wear OS 1.0.14, which stays on Production, so they must stay as they are.
-KEPT_IMAGES = ("wearScreenshots",)
+# #56 replaced these with the phone's Production release, so they must stay as they are.
+KEPT_IMAGES = ("icon", "featureGraphic", "phoneScreenshots")
 REPORTED_TRACKS = {
     f"{prefix}{name}" for prefix in ("", "wear:") for name in ("production", "beta", "alpha", "internal")
 }
@@ -113,15 +96,16 @@ def approval_text():
         f"{FORM_FACTOR_NAMES[track]} {VERSION_NAMES[track]} ({code}) to Production"
         f"{' (Wear OS)' if track == WEAR_PRODUCTION else ''}, replacing {PREDECESSORS[track]}, "
         f"AAB SHA-256 {BUNDLE_SHA256[code]}, "
-        f"built by release #{BUILT_BY[track][0]} and on Closed testing since #{BUILT_BY[track][1]}"
+        f"built by release #{BUILT_BY[track][0]} and on Internal testing since #{BUILT_BY[track][1]}"
         for track, code in TRACKS.items()
     ]
     return (
         f"Promote {PACKAGE_NAME}: " + "; ".join(parts) + f". Source {SOURCE_SHA}. Play's bundle catalog matched "
-        "the digest in this build. The same edit replaces the icon, the feature graphic and the phone screenshots "
-        f"({len(LISTING_IMAGES['phoneScreenshots'])}) of the {LISTING_LANGUAGE} store listing with those of commit "
-        f"{LISTING_SHA}. The listing text, the Wear OS screenshots, Wear OS Production and every testing track stay "
-        "unchanged. Play sends the commit for review, unless it asks for the changes to be sent from Play Console."
+        "the digest in this build. The same edit replaces the Wear OS screenshots "
+        f"({len(LISTING_IMAGES['wearScreenshots'])}) of the {LISTING_LANGUAGE} store listing with those of commit "
+        f"{LISTING_SHA}. The listing text, the icon, the feature graphic, the phone screenshots, phone Production and "
+        "every testing track stay unchanged. Play sends the commit for review, unless it asks for the changes to be "
+        "sent from Play Console."
     )
 
 
@@ -173,7 +157,7 @@ def check_status_archive(path, report):
         report.update(result="blocked", failure="status_archive_unverified")
         return False
     report["lifecycle_validation"] = {
-        "result": "quota_fallback" if quota_tracks else "published_on_closed_testing",
+        "result": "quota_fallback" if quota_tracks else "published_on_internal_testing",
         "quota_tracks": quota_tracks,
         "observed_at": observed_at.isoformat(),
     }

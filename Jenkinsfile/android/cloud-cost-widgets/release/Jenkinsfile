@@ -32,18 +32,19 @@ pipeline {
         // No release is pending: #60 published Wear OS 1.0.15 (200016) on Internal testing on 2026-12-30. Wear OS Production
         // stays at 1.0.14 (200015). The phone is at 1.0.18 (100019) on Closed testing (alpha) and Production, where #56
         // submitted it the same day, and at 1.0.14 (100015) on Internal testing.
+        // play_promote.py is ready to promote 200016 to Wear OS Production once it has been tried on a watch.
         // To ship the next version, point the values below, the bundle verifiers and the Play tools at it, then set
         // RELEASE_PENDING to 'true'; set it back to 'false' once no release is pending.
         RELEASE_PENDING = 'false'
         // The one submit mode this release accepts. It matches the track in play_publish.py.
         SUBMIT_MODE = 'internal-submit'
         // The last release: the watch app shipped alone, so only the Wear OS bundle was built, verified and submitted. production-submit does
-        // not use these values: play_promote.py names the bundles it promotes, still those of the phone's #56.
+        // not use these values: play_promote.py names the bundles it promotes, now Wear OS 1.0.15 from #59.
         PRODUCT_SHA = 'f73accbc1255b0899e406d8e15dccf0a83d019b7'
         WEAR_VERSION_NAME = '1.0.15'
         WEAR_VERSION_CODE = '200016'
         // The app repository commit whose store graphics production-submit sends; play_promote.py pins their digests.
-        LISTING_SHA = '6ff51f330e34c3dc61d80c33300a65bde727224e'
+        LISTING_SHA = '199d9c02cfb7d4674dd9d38808e19db046957a44'
         RELEASE_TOOLS = 'Jenkinsfile/android/cloud-cost-widgets/release'
     }
 
