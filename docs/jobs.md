@@ -44,10 +44,11 @@ Jobs that do not follow the layout yet:
   within a few minutes it answers 403 "Listing releases quota exceeded." for up to half an hour. A run therefore
   reads only the three tracks that hold a release, and a limited read does not block a submission: before any
   write the publisher compares the exact track inventory of a fresh Play edit, and the commit fails if changes
-  are in review. Do not rerun the preflight repeatedly. `production-submit` builds and uploads nothing: it reads
-  the status, proves in a deleted edit that Play holds the bundles named in `play_promote.py` with the digests the
-  earlier preflight builds archived, asks for approval with that text, then stages the Production tracks named there
-  and commits them. With managed publishing off Play sends the commit for review itself and rejects
+  are in review. Do not rerun the preflight repeatedly. `production-submit` builds nothing and uploads no bundle: it
+  reads the status, proves in a deleted edit that Play holds the bundles named in `play_promote.py` with the digests
+  the earlier preflight builds archived, asks for approval with that text, then stages the Production tracks named
+  there and commits them. The same edit replaces the store listing graphics named there with the files of
+  `LISTING_SHA` in the app repository, whose digests the tool pins; the listing text and all other graphics stay. With managed publishing off Play sends the commit for review itself and rejects
   `changesNotSentForReview=true`, except while changes it rejected wait in Play Console: then it refuses to send the
   commit and asks for that parameter. The submit modes then commit the same edit once more
   with it and report `committed_not_sent_for_review`; send the changes from Publishing overview. A rejected commit records only the name of a known cause from Play's message. Bundles
