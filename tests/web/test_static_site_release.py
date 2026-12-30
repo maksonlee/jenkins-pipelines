@@ -265,7 +265,7 @@ class DocumentationSiteTest(unittest.TestCase):
     def test_package_and_origin_reject_a_changed_setup_script(self):
         pin = ops.SITES['maksonlee-docs']['requiredDigests']
         self.assertEqual(pin, {
-            self.SETUP_SCRIPT: '402497414acb88160a489b084f315753574a0f3329a22344df174b6065cfaf94',
+            self.SETUP_SCRIPT: 'ad130664d0254e50b2c1c10da4f22babca5c37d363a590afc952734aa50bee52',
         })
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

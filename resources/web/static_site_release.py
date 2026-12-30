@@ -42,7 +42,7 @@ SITES = {
                      'cloud-spend/zh-Hant/index.html', 'cloud-spend/guide.css', 'cloud-spend/icon.png',
                      'cloud-spend/copy.js', 'cloud-spend/cloud_spend_setup.py'),
         'requiredDigests': {
-            'cloud-spend/cloud_spend_setup.py': '402497414acb88160a489b084f315753574a0f3329a22344df174b6065cfaf94',
+            'cloud-spend/cloud_spend_setup.py': 'ad130664d0254e50b2c1c10da4f22babca5c37d363a590afc952734aa50bee52',
         },
         'link': True,
     },
