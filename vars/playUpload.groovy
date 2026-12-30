@@ -11,6 +11,7 @@
 //                      the caller has already written that file
 //   metadataRoot       a src/main/play directory whose store listing goes into the same edit; empty sends none
 //   verifyInternalDraft   check initial app state in the upload edit and read back the Internal draft
+//   verifyInternalBundleOnly   verify an Internal completed release and preserve other tracks without syncing listings
 //   verifyInternalUpdate, previousInternalVersionCode, previousInternalAabSha256   guarded existing Internal release update
 //   updateInternalDescriptions, previousInternalListingSha256   allow approved description changes during a guarded update
 //   listingDraft, planSha256, metadataRoot, packageName   listing operation for the specified existing Internal release;
@@ -80,6 +81,7 @@ def call(Map cfg) {
         "EXPECTED_AAB_SHA256=${cfg.expectedSha256}",
         "PLAY_METADATA_ROOT=${cfg.metadataRoot ?: ''}",
         'PLAY_VERIFY_INTERNAL_DRAFT=' + (cfg.verifyInternalDraft == true ? 'true' : 'false'),
+        'PLAY_VERIFY_INTERNAL_BUNDLE_ONLY=' + (cfg.verifyInternalBundleOnly == true ? 'true' : 'false'),
         'PLAY_VERIFY_INITIAL_LISTING=' + (cfg.verifyInitialListing == true ? 'true' : 'false'),
         'PLAY_VERIFY_INTERNAL_UPDATE=' + (cfg.verifyInternalUpdate == true ? 'true' : 'false'),
         'PLAY_UPDATE_INTERNAL_DESCRIPTIONS=' + (cfg.updateInternalDescriptions == true ? 'true' : 'false'),

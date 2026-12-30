@@ -105,6 +105,23 @@ class JobDefinitionTest(unittest.TestCase):
         self.assertIn("updateDraftListing: true", internal)
         self.assertNotIn("upgrade: true", dependencies)
 
+    def test_phone_recap_internal_release_offers_only_completed_internal_testing(self):
+        job = "android/phone-activity-observer/internal-release"
+        self.assertIn(job, STANDALONE.findall(DSL))
+        pipeline = (ROOT / "Jenkinsfile" / job / "Jenkinsfile").read_text(encoding="utf-8")
+        self.assertIn("androidRelease(", pipeline)
+        settings = dict(re.findall(r"^[ \t]+(\w+): (.+?),?$", pipeline, re.MULTILINE))
+        self.assertEqual(settings, {
+            "repo": "'phone-activity-observer'",
+            "branch": "'main'",
+            "packageName": "'com.maksonlee.phoneactivityobserver'",
+            "tracks": "['internal']",
+            "releaseStatuses": "['completed']",
+            "verifyUploadCertificate": "true",
+            "verifyInternalBundleOnly": "true",
+        })
+        self.assertNotRegex(pipeline, r"\b(?:triggers\s*\{|(?:githubPush|pollSCM|cron)\s*\()")
+
     def test_ijing_learning_uses_debug_ci_and_publishes_its_listing_with_each_release(self):
         folder = "android/ijing-learning"
         self.assertIn((folder, ["ci", "release", "dependencies"], "ijing-learning", "android"), entries())

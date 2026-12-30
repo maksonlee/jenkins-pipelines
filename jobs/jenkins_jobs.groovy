@@ -92,6 +92,7 @@ def standaloneJobs = [
     [job: 'web/typing-practice/deploy', description: 'Manual deployment of maksonlee/typing-practice to its origin: verify-only, stage-only or activate-production.'],
     [job: 'android/taiwandrive/publisher-health', description: 'Daily read-only check of the TaiwanDrive data updates from outside the update server: the public signed index (age, source checks, the files of the current pack) and the health record of the server. A problem fails the build.'],
     [job: 'android/phone-activity-observer/alpha-release', description: 'Manual Google Play Closed testing Alpha release of A Eye: signed and verified bundle and same-commit listing after approval.'],
+    [job: 'android/phone-activity-observer/internal-release', description: 'Manual Google Play Internal testing release of Phone Recap: signed and verified bundle and same-commit release notes after approval.'],
     [job: 'flutter/taiwan-bus-app/backend-deploy', description: 'Manual deployment of the maksonlee/taiwan-bus-app backend to its home host: verify-only or deploy-production, which runs the repository deploy script after an approval.'],
     [job: 'artifactory/artifactory-cleanup', description: 'Weekly cleanup of the Artifactory android-snapshots repository: every app keeps its newest version folders.'],
 ]

@@ -261,9 +261,19 @@ and the Default listing statuses do not accept it.
 | `android/gst-stream-wall/release` | own Jenkinsfile (Rust/GStreamer image, upload, promotion and listing modes) |
 | `android/cloud-cost-widgets/release` | own Jenkinsfile and Play tools (one form factor per testing release; alpha-status, internal-preflight, alpha-submit, internal-submit and production-submit modes; only alpha-status while no release is pending) |
 | `android/phone-activity-observer/ci` | `main`; unit tests, debug lint, both debug APKs and merged release manifest processing |
+| `android/phone-activity-observer/internal-release` | `main`; signed AAB with upload certificate verification; Internal testing only, completed, with release notes from the same commit |
 | `android/phone-activity-observer/alpha-release` | `main`; signed AAB with upload certificate verification; Closed testing Alpha only, completed, with listing and release notes from the same commit |
 
-### A Eye
+### Phone Recap
+
+For Internal testing, use `android/phone-activity-observer/internal-release` with a full `GIT_REF` on `main`,
+`PLAY_TRACK=internal`, and `PLAY_RELEASE_STATUS=completed`. With `PUBLISH_TO_PLAY=false`, the job builds, signs,
+and verifies without accessing Play. Check the package, version, commit, AAB SHA-256, and Internal testing track
+in the approval. The upload includes the bundle and release notes from each locale's `internal.txt` or
+`default.txt`. The job validates the edit, checks that other tracks' releases are unchanged, and stops if Google
+Play reports changes already in review. After the commit, it reads back the Internal release and verifies the
+approved version, bundle hash, status, and notes, along with the other tracks' releases. Confirm tester
+availability in Play after submission.
 
 Use a full `GIT_REF` on `main` and select `PLAY_TRACK=alpha` and `PLAY_RELEASE_STATUS=completed` in
 `android/phone-activity-observer/alpha-release`. With `PUBLISH_TO_PLAY=false`, it builds, signs and verifies

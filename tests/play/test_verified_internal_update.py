@@ -1,4 +1,4 @@
-"""Offline coverage for replacing a verified Internal release and its approved listing assets."""
+"""Offline coverage for verified Internal releases, with and without listing updates."""
 
 from copy import deepcopy
 import hashlib
@@ -41,6 +41,8 @@ class FakeInternalUpdate:
         self.changed_other_tracks_in = None
         self.reject_commit = False
         self.bad_readback = False
+        self.bad_staged_notes = False
+        self.uploaded_bundle_overrides = {}
         self.changed_listing_in = None
 
     def __call__(self, method, url, *, data=None, **_options):
@@ -65,6 +67,10 @@ class FakeInternalUpdate:
 
         _, _, edit_id, resource = target.split("/", 3)
         if (method, resource) == ("GET", "tracks/internal"):
+            if edit_id == "upload-edit" and self.staged is not None:
+                if self.bad_staged_notes:
+                    return {**self.staged, "releases": [{**self.staged["releases"][0], "releaseNotes": []}]}
+                return self.staged
             if self.bad_readback and edit_id == "read-edit":
                 return {**self.current, "releases": [{**self.current["releases"][0], "releaseNotes": []}]}
             return self.current
@@ -82,7 +88,7 @@ class FakeInternalUpdate:
         if (method, resource) == ("GET", "bundles"):
             return {"bundles": self.bundles}
         if (method, resource) == ("POST", "bundles?uploadType=media"):
-            bundle = {"versionCode": 2, "sha256": hashlib.sha256(data).hexdigest()}
+            bundle = {"versionCode": 2, "sha256": hashlib.sha256(data).hexdigest()} | self.uploaded_bundle_overrides
             self.bundles.append(bundle)
             return bundle
         if (method, resource) == ("GET", "details"):
@@ -173,6 +179,15 @@ class VerifiedInternalUpdateTest(unittest.TestCase):
             "PLAY_PREVIOUS_INTERNAL_LISTING_SHA256": upload.listing_text_sha256(self.listings),
         }
 
+    def run_bundle_only(self, fake, *, status="completed", track="internal", settings=None):
+        return self.run_upload(fake, status=status, track=track, settings={
+            "PLAY_VERIFY_INTERNAL_BUNDLE_ONLY": "true",
+            "PLAY_VERIFY_INTERNAL_UPDATE": "false",
+            "PLAY_PREVIOUS_INTERNAL_VERSION_CODE": "",
+            "PLAY_PREVIOUS_INTERNAL_AAB_SHA256": "",
+            "PLAY_METADATA_ROOT": "",
+        } | (settings or {}))
+
     def write_listing_text(self, language, name, text):
         (self.metadata / "listings" / language / name).write_text(text, encoding="utf-8")
 
@@ -208,6 +223,76 @@ class VerifiedInternalUpdateTest(unittest.TestCase):
                                      "listings/zh-TW", "listings/en-US/icon", "listings/zh-TW/featureGraphic"):
                         self.assertIn(("GET", f"APP/edits/{edit}/{resource}", None), fake.calls)
                 self.assertEqual(fake.calls.count(("GET", "APP/edits/upload-edit/tracks", None)), 2)
+
+    def test_bundle_only_verifies_the_edit_and_reads_back_without_accessing_listing_metadata(self):
+        fake = self.fake("completed")
+        output = self.run_bundle_only(fake)
+        self.assertIn(f"Verified committed Internal completed: versionCode 2, AAB SHA-256 {NEXT_SHA}", output)
+        self.assertEqual([(method, path) for method, path, _ in fake.calls], [
+            ("POST", "APP/edits"),
+            ("GET", "APP/edits/upload-edit/tracks"),
+            ("POST", "UPLOAD/edits/upload-edit/bundles?uploadType=media"),
+            ("PUT", "APP/edits/upload-edit/tracks/internal"),
+            ("POST", "APP/edits/upload-edit:validate"),
+            ("GET", "APP/edits/upload-edit/tracks/internal"),
+            ("GET", "APP/edits/upload-edit/tracks"),
+            ("POST", GUARDED_COMMIT),
+            ("POST", "APP/edits"),
+            ("GET", "APP/edits/read-edit/tracks/internal"),
+            ("GET", "APP/edits/read-edit/tracks"),
+            ("GET", "APP/edits/read-edit/bundles"),
+            ("DELETE", "APP/edits/read-edit"),
+        ])
+        self.assertEqual(fake.current, {"track": "internal", "releases": [{
+            "versionCodes": ["2"], "status": "completed",
+            "releaseNotes": [{"language": language, "text": text} for language, text in NOTES.items()],
+        }]})
+
+    def test_bundle_only_rejects_another_destination_or_listing_metadata_before_opening_play(self):
+        cases = [
+            {"track": "alpha"},
+            {"status": "draft"},
+            {"settings": {"PLAY_METADATA_ROOT": str(self.metadata)}},
+            {"settings": {"PLAY_VERSION_CODE": ""}},
+            {"settings": {"EXPECTED_AAB_SHA256": ""}},
+            {"settings": {"PLAY_VERIFY_INTERNAL_UPDATE": "true", "PLAY_PREVIOUS_INTERNAL_VERSION_CODE": "1",
+                          "PLAY_PREVIOUS_INTERNAL_AAB_SHA256": PREVIOUS_SHA}},
+        ]
+        for arguments in cases:
+            with self.subTest(arguments=arguments):
+                fake = self.fake()
+                with self.assertRaisesRegex(SystemExit, "Verified Internal bundle-only upload requires"):
+                    self.run_bundle_only(fake, **arguments)
+                self.assertEqual(fake.calls, [])
+
+    def test_bundle_only_unconfirmed_changes_fail_without_an_unguarded_commit(self):
+        cases = [
+            ({"changed_other_tracks_in": "upload-edit"}, "outside Internal changed before commit", False, "upload-edit"),
+            ({"bad_staged_notes": True}, "release notes differ", False, "upload-edit"),
+            ({"reject_commit": True}, "unconfirmed: HTTP 400", True, "upload-edit"),
+            ({"bad_readback": True}, "release notes differ", True, "read-edit"),
+            ({"changed_other_tracks_in": "read-edit"}, "outside Internal changed during readback", True, "read-edit"),
+        ]
+        for changes, error, tried_commit, discarded_edit in cases:
+            with self.subTest(changes=changes):
+                fake = self.fake()
+                for name, value in changes.items():
+                    setattr(fake, name, value)
+                with self.assertRaisesRegex(SystemExit, error):
+                    self.run_bundle_only(fake)
+                commits = [path for _, path, _ in fake.calls if ":commit" in path]
+                self.assertEqual(commits, [GUARDED_COMMIT] if tried_commit else [])
+                self.assertEqual(fake.calls[-1], ("DELETE", f"APP/edits/{discarded_edit}", None))
+
+    def test_bundle_only_rejects_a_mismatched_play_bundle_before_writing_the_track(self):
+        for override in ({"versionCode": 3}, {"sha256": "0" * 64}):
+            with self.subTest(override=override):
+                fake = self.fake()
+                fake.uploaded_bundle_overrides = override
+                with self.assertRaisesRegex(SystemExit, "bundle version or SHA-256 differs"):
+                    self.run_bundle_only(fake)
+                self.assertEqual(fake.calls[-1], ("DELETE", "APP/edits/upload-edit", None))
+                self.assertFalse(any(method == "PUT" for method, _, _ in fake.calls))
 
     def test_rejects_wrong_previous_sha_before_upload(self):
         fake = self.fake()

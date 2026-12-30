@@ -143,6 +143,9 @@ def call(Map cfg) {
                                 if ((config.verifyInitialListing || config.verifyInternalUpdate) && params.PUBLISH_TO_PLAY) {
                                     stash name: 'android-release-listing', includes: "${config.module}/src/main/play/**"
                                 }
+                                if (config.verifyInternalBundleOnly && params.PUBLISH_TO_PLAY) {
+                                    stash name: 'android-release-notes', includes: "${config.module}/src/main/play/release-notes/**"
+                                }
                             }
                             archiveArtifacts artifacts: config.evidence, fingerprint: true
                         }
@@ -249,12 +252,15 @@ def call(Map cfg) {
                 options { timeout(time: 30, unit: 'MINUTES') }
                 steps {
                     script {
-                        if (config.verifyInitialListing || config.verifyInternalUpdate) {
+                        if (config.verifyInitialListing || config.verifyInternalUpdate || config.verifyInternalBundleOnly) {
                             deleteDir()
                         }
                         unstash 'android-release-aab'
                         if (config.verifyInitialListing || config.verifyInternalUpdate) {
                             unstash 'android-release-listing'
+                        }
+                        if (config.verifyInternalBundleOnly) {
+                            unstash 'android-release-notes'
                         }
                         withEnv(["RELEASE_AAB=${config.aab}", "PUBLICATION_DIR=${config.publicationDir}"]) {
                             sh libraryResource('android/release/stage-verified-aab.sh')
@@ -274,6 +280,7 @@ def call(Map cfg) {
                             releaseNotesDir: "${playRoot}/release-notes",
                             metadataRoot: config.publishListingsWithRelease ? playRoot : '',
                             verifyInternalDraft: config.verifyInternalDraft,
+                            verifyInternalBundleOnly: config.verifyInternalBundleOnly,
                             verifyInitialListing: config.verifyInitialListing,
                             verifyInternalUpdate: config.verifyInternalUpdate,
                             updateInternalDescriptions: config.updateInternalDescriptions,
@@ -461,6 +468,7 @@ def androidReleaseConfig(Map cfg) {
         releaseStatuses          : (cfg.releaseStatuses ?: playRelease.allowedStatuses()) as List,
         publishListingsWithRelease: cfg.publishListingsWithRelease == true,
         verifyInternalDraft      : cfg.verifyInternalDraft == true,
+        verifyInternalBundleOnly : cfg.verifyInternalBundleOnly == true,
         verifyInitialListing     : cfg.verifyInitialListing == true,
         verifyInternalUpdate     : cfg.verifyInternalUpdate == true,
         updateInternalDescriptions: cfg.updateInternalDescriptions == true,
@@ -526,6 +534,11 @@ def androidReleaseConfig(Map cfg) {
     }
     if (config.verifyInternalDraft && (config.tracks != ['internal'] || config.releaseStatuses != ['draft'])) {
         error 'androidRelease: verifyInternalDraft requires the internal track and draft status only'
+    }
+    if (config.verifyInternalBundleOnly && (config.tracks != ['internal'] || config.releaseStatuses != ['completed'] ||
+        !config.verifyUploadCertificate || config.publishListingsWithRelease || config.metadataOperations ||
+        config.verifyInternalDraft || config.verifyInternalUpdate || config.verifyInitialListing || config.updateInternalDescriptions)) {
+        error 'androidRelease: verifyInternalBundleOnly requires Internal completed, verified signer, and no listing or predecessor operations'
     }
     if (config.updateDraftListing && !config.verifyInternalDraft) {
         error 'androidRelease: updateDraftListing requires verifyInternalDraft'

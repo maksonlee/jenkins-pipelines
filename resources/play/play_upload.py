@@ -10,6 +10,7 @@ Environment:
   PLAY_METADATA_ROOT       <module>/src/main/play; its listings/ and app details (contact-*.txt,
                            default-language.txt) are synced into the same edit when present.
   PLAY_VERIFY_INTERNAL_DRAFT  Bootstrap an unpublished app on Internal without canceling reviews and verify readback.
+  PLAY_VERIFY_INTERNAL_BUNDLE_ONLY  Verify an Internal completed upload that only writes the bundle and release notes.
   PLAY_VERIFY_INITIAL_LISTING  Verify initial-draft listing details and image hashes before and after commit.
   PLAY_VERIFY_INTERNAL_UPDATE  Verify and replace a previously approved Internal release.
   PLAY_PREVIOUS_INTERNAL_VERSION_CODE  Approved predecessor's version code for an Internal update.
@@ -429,6 +430,13 @@ def plan_description_update(token: str, edit_url: str, approved: dict, previous_
     return expected, patches
 
 
+def verify_internal_release_notes(release: dict, notes: list, status: str) -> None:
+    expected_notes = {note['language']: note['text'] for note in notes}
+    read_notes = {note['language']: note['text'] for note in release.get('releaseNotes', [])}
+    if read_notes != expected_notes:
+        raise SystemExit(f'Google Play {status} release notes differ from the approved notes')
+
+
 def verify_committed_internal_release(token: str, base: str, version_code: str, sha256: str, listings: dict, notes: list,
                                       status: str, metadata_root='', details=None, other_tracks: tuple | None = None,
                                       listing_sha: str = '') -> None:
@@ -437,10 +445,7 @@ def verify_committed_internal_release(token: str, base: str, version_code: str, 
     try:
         release = internal_release(token, read_url, version_code, (status,))
         verify_other_tracks(token, read_url, other_tracks, 'during readback')
-        expected_notes = {note['language']: note['text'] for note in notes}
-        read_notes = {note['language']: note['text'] for note in release.get('releaseNotes', [])}
-        if read_notes != expected_notes:
-            raise SystemExit(f'Google Play {status} release notes differ from the approved notes')
+        verify_internal_release_notes(release, notes, status)
         verify_internal_bundle(token, read_url, version_code, sha256)
         verify_listing_text(token, read_url, listings)
         if metadata_root:
@@ -450,7 +455,7 @@ def verify_committed_internal_release(token: str, base: str, version_code: str, 
     if listing_sha:
         print(f'Verified committed Internal listing text SHA-256 {listing_sha} for {len(listings)} locale(s).')
     print(f'Verified committed Internal {status}: versionCode {version_code}, AAB SHA-256 {sha256}, '
-          f'{len(expected_notes)} release note locale(s), {len(listings)} listing locale(s).')
+          f'{len(notes)} release note locale(s), {len(listings)} listing locale(s).')
 
 
 def approved_predecessor(environ, track, status, verify_draft) -> tuple | None:
@@ -515,11 +520,21 @@ def main(argv, environ=os.environ) -> None:
         raise SystemExit('Verified initial listing requires Internal draft mode and store listing files')
     predecessor = approved_predecessor(environ, track, status, verify_draft)
     previous_listing_sha = approved_listing_sha256(environ, predecessor)
+    bundle_only_mode = environ.get('PLAY_VERIFY_INTERNAL_BUNDLE_ONLY', 'false')
+    if bundle_only_mode not in ('true', 'false'):
+        raise SystemExit('Invalid verified Internal bundle-only mode')
+    verify_bundle_only = bundle_only_mode == 'true'
+    approved_version = environ.get('PLAY_VERSION_CODE', '')
+    if verify_bundle_only and (track != 'internal' or status != 'completed' or rollout_fraction.strip()
+                               or verify_draft or verify_listing or predecessor or metadata_root
+                               or not re.fullmatch(r'[1-9][0-9]{0,9}', approved_version)
+                               or not re.fullmatch(SHA256, environ.get('EXPECTED_AAB_SHA256', ''))):
+        raise SystemExit('Verified Internal bundle-only upload requires completed status and an approved bundle identity without listing metadata')
     expected_listings = update_listings(metadata_root, notes) if predecessor else {}
     if previous_listing_sha and set(expected_listings) != {'en-US', 'zh-TW'}:
         raise SystemExit('Internal description updates require the en-US and zh-TW listings')
     listing_sha = listing_text_sha256(expected_listings) if previous_listing_sha else ''
-    guarded = verify_draft or predecessor is not None
+    guarded = verify_draft or verify_bundle_only or predecessor is not None
     token = play_api.access_token(play_api.load_service(service_json))
     base = play_api.app_url(package_name)
     edit_id = play_api.quote(play_api.request_json('POST', base + '/edits', token=token)['id'])
@@ -528,9 +543,13 @@ def main(argv, environ=os.environ) -> None:
     track_url = edit_url + f'/tracks/{play_api.quote(track)}'
     other_tracks = None
     description_patches = {}
+    listings = {}
+    details = {}
     try:
         sha256 = digest(bundle) if guarded else ''
         reuse_bundle = verify_draft and has_existing_bundle(token, edit_url, environ['PLAY_VERSION_CODE'], sha256)
+        if verify_bundle_only:
+            other_tracks = other_track_snapshot(token, edit_url)
         if predecessor:
             previous_version, previous_sha = predecessor
             internal_release(token, edit_url, previous_version, ('draft', 'completed'))
@@ -557,10 +576,11 @@ def main(argv, environ=os.environ) -> None:
         for language, patch in sorted(description_patches.items()):
             play_api.request_json('PATCH', f'{edit_url}/listings/{language}', token=token, data=patch)
             print(f'Updated Google Play descriptions for {language} ({", ".join(patch)}).')
-        listings = sync_listing_metadata(token, package_name, edit_id, metadata_root, draft_plan=draft_plan,
-                                         update_phone_screenshots=predecessor is not None)
-        if not predecessor:
-            details = sync_app_details(token, package_name, edit_id, metadata_root) if not verify_draft or verify_listing else {}
+        if not verify_bundle_only:
+            listings = sync_listing_metadata(token, package_name, edit_id, metadata_root, draft_plan=draft_plan,
+                                             update_phone_screenshots=predecessor is not None)
+            if not predecessor:
+                details = sync_app_details(token, package_name, edit_id, metadata_root) if not verify_draft or verify_listing else {}
         if verify_listing or predecessor:
             verify_listing_assets(token, edit_url, metadata_root, details)
         if predecessor:
@@ -569,19 +589,23 @@ def main(argv, environ=os.environ) -> None:
         play_api.request_json('PUT', track_url, token=token, data={'track': track, 'releases': [release]})
         if guarded:
             play_api.request_json('POST', edit_url + ':validate', token=token)
-        if predecessor:
+        if verify_bundle_only:
+            verified_release = internal_release(token, edit_url, approved_version, ('completed',))
+            verify_internal_release_notes(verified_release, notes, status)
+        if predecessor or verify_bundle_only:
             verify_other_tracks(token, edit_url, other_tracks, 'before commit')
     except (Exception, SystemExit):
         if guarded:
             play_api.discard_edit(token, edit_url, 'Play upload')
         raise
-    commit_url = edit_url + ':commit'
-    if guarded:
-        commit_url += play_api.SUBMIT_QUERY
     try:
-        play_api.request_json('POST', commit_url, token=token)
+        if verify_bundle_only:
+            play_api.commit_edit(token, edit_url, play_api.SUBMIT_QUERY, 'Verified Internal bundle-only upload')
+        else:
+            query = play_api.SUBMIT_QUERY if guarded else ''
+            play_api.request_json('POST', edit_url + ':commit' + query, token=token)
     except (Exception, SystemExit):
-        if predecessor:
+        if predecessor or verify_bundle_only:
             play_api.discard_edit(token, edit_url, 'Play upload')
         raise
     print(f'Committed Google Play {track} release as {status}.')

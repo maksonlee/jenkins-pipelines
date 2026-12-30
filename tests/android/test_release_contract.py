@@ -79,6 +79,24 @@ class AndroidReleaseContractTest(unittest.TestCase):
                         '"EXPECTED_AAB_SHA256=${cfg.expectedSha256}"', '"PLAY_ROLLOUT_FRACTION=${cfg.rolloutFraction ?: \'\'}"'):
             self.assertIn(setting, UPLOAD)
 
+    def test_internal_bundle_only_verification_is_opt_in_and_keeps_version_preflight(self):
+        self.assertIn("verifyInternalBundleOnly : cfg.verifyInternalBundleOnly == true", STEP)
+        self.assertIn("verifyInternalBundleOnly: config.verifyInternalBundleOnly,", STEP)
+        self.assertIn("'PLAY_VERIFY_INTERNAL_BUNDLE_ONLY=' + (cfg.verifyInternalBundleOnly == true ? 'true' : 'false')", UPLOAD)
+        self.assertIn("if (cfg.verifyInternalDraft != true) {\n                sh libraryResource('play/play-preflight.sh')", UPLOAD)
+
+    def test_internal_bundle_only_publish_restores_the_release_notes_from_the_signed_checkout(self):
+        signing = STEP[STEP.index("stage('Verify AAB')"):STEP.index("stage('Verify Play listing metadata')")]
+        self.assertIn("if (config.verifyInternalBundleOnly && params.PUBLISH_TO_PLAY) {\n"
+                      "                                    stash name: 'android-release-notes', "
+                      'includes: "${config.module}/src/main/play/release-notes/**"', signing)
+        publication = STEP[STEP.index("stage('Publish to Google Play')"):STEP.index("stage('Identify existing Play release')")]
+        clean = publication.index('deleteDir()')
+        self.assertIn('config.verifyInternalBundleOnly', publication[:clean])
+        restore = publication.index("unstash 'android-release-notes'", clean)
+        self.assertIn('if (config.verifyInternalBundleOnly)', publication[clean:restore])
+        self.assertLess(restore, publication.index('playUpload('))
+
     def test_vault_certificate_is_read_only_when_the_project_enables_it(self):
         lookup = BUNDLE.index("vaultKey: 'certificate_sha256'")
         self.assertLess(BUNDLE.index("if (cfg.certificateVaultPath) {"), lookup)
