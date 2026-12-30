@@ -30,6 +30,21 @@ class AlphaStatusTest(unittest.TestCase):
                 self.assertEqual(datetime.fromisoformat(report['observed_at']).tzinfo, timezone.utc)
                 self.assertEqual([entry.args[2] for entry in read_track.call_args_list], list(statuses))
 
+    def test_production_is_read_only_when_asked_and_never_decides_the_result(self):
+        tracks = {name: {'result': 'ok', 'http_status': 200} for name in alpha_status.TRACK_NAMES}
+        production = {
+            'production': {'result': 'pending_release', 'http_status': 200},
+            'wear:production': {'result': 'forbidden', 'http_status': 403},
+        }
+        with patch.object(alpha_status, 'get_access_token', return_value=('token', 200)), patch.object(
+            alpha_status, 'read_live_track',
+            side_effect=lambda opener, token, track, **kwargs: (tracks | production)[track],
+        ) as read_track:
+            report = alpha_status.read_status('synthetic-account', with_production=True)
+        self.assertEqual((report['result'], report['tracks'], report['production_tracks']),
+                         ('checked', tracks, production))
+        self.assertEqual([entry.args[2] for entry in read_track.call_args_list], [*tracks, *production])
+
 
 if __name__ == '__main__':
     unittest.main()

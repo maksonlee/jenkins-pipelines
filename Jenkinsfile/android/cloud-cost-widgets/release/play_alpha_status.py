@@ -14,8 +14,11 @@ from play_submission_preflight import error_outcome, filter_google_error, outcom
 # The tracks that hold a release. Play limits this lifecycle read far below the documented API quota: about a
 # dozen reads of one app within a few minutes are answered with 403 "Listing releases quota exceeded." for up to
 # half an hour (observed 2026-11-24 and 25; the limit is not documented). Reading only these three keeps a release
-# to a handful of reads. The empty production tracks are covered by the publisher's exact edit inventory instead.
+# to a handful of reads. The production tracks are covered by the publisher's exact edit inventory instead.
 TRACK_NAMES = ('alpha', 'internal', 'wear:internal')
+# Read only when asked, after the tracks above, to see whether a promotion is in review or published. No submission
+# depends on them, so they do not change the result.
+PRODUCTION_TRACK_NAMES = ('production', 'wear:production')
 QUOTA_REASONS = {
     'dailyLimitExceeded', 'quotaExceeded', 'rateLimitExceeded', 'userRateLimitExceeded',
     'QUOTA_EXCEEDED', 'RATE_LIMIT_EXCEEDED',
@@ -40,7 +43,7 @@ def lifecycle_error(response):
     return safe_details
 
 
-def read_status(encoded):
+def read_status(encoded, with_production=False):
     report = {'package_name': PACKAGE_NAME, 'result': 'failed', 'oauth': outcome(), 'tracks': {}}
     opener = urllib.request.build_opener(NoRedirect())
     try:
@@ -51,6 +54,11 @@ def read_status(encoded):
     report['oauth'] = outcome('ok', status)
     report['observed_at'] = datetime.now(timezone.utc).isoformat()
     report['tracks'] = {track: read_live_track(opener, token, track, collect_error=lifecycle_error) for track in TRACK_NAMES}
+    if with_production:
+        report['production_tracks'] = {
+            track: read_live_track(opener, token, track, collect_error=lifecycle_error)
+            for track in PRODUCTION_TRACK_NAMES
+        }
     quota_limited = False
     for track in report['tracks'].values():
         if track['http_status'] == 200 and track['result'] in {'ok', 'pending_release'}:
@@ -66,9 +74,9 @@ def read_status(encoded):
 
 
 def main():
-    if len(sys.argv) != 2:
-        raise SystemExit('Usage: play_alpha_status.py REPORT_PATH')
-    report = read_status(os.environ.pop('PLAY_SERVICE_JSON_B64', ''))
+    if len(sys.argv) not in (2, 3) or sys.argv[2:] not in ([], ['--with-production']):
+        raise SystemExit('Usage: play_alpha_status.py REPORT_PATH [--with-production]')
+    report = read_status(os.environ.pop('PLAY_SERVICE_JSON_B64', ''), with_production=len(sys.argv) == 3)
     Path(sys.argv[1]).write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
     return 0 if report['result'] in {'checked', 'quota_limited'} else 1
 

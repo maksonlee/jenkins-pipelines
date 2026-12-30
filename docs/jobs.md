@@ -42,7 +42,8 @@ Jobs that do not follow the layout yet:
   archive and asks for approval before any Play access. The status read uses Play's release
   lifecycle method, which Play limits far below the documented API quota: after about a dozen reads of the app
   within a few minutes it answers 403 "Listing releases quota exceeded." for up to half an hour. A run therefore
-  reads only the three tracks that hold a release, and a limited read does not block a submission: before any
+  reads only the three testing tracks that hold a release, `alpha-status` also reads both Production tracks, and a
+  limited read does not block a submission: before any
   write the publisher compares the exact track inventory of a fresh Play edit, and the commit fails if changes
   are in review. Do not rerun the preflight repeatedly. `production-submit` builds nothing and uploads no bundle: it
   reads the status, proves in a deleted edit that Play holds the bundles named in `play_promote.py` with the digests
