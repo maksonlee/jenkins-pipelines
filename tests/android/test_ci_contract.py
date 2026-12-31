@@ -132,6 +132,13 @@ class AndroidCiContractTest(unittest.TestCase):
             self.assertIn(f"':app:{task}'", job)
         self.assertNotRegex(job, r"':app:(bundle|package|assemble)Release")
 
+    def test_learn_chess_runs_the_checks_that_need_no_device(self):
+        job = (ROOT / "Jenkinsfile/android/learn-chess/ci/Jenkinsfile").read_text()
+        for setting in ("gradleTasks: ['nativeAndroidCi']", "trace: true", "['discover', '-s', 'tools/native-android-ci', '-v']",
+                        "summaryScript: 'tools/native-android-ci/summarize_build.py'"):
+            self.assertIn(setting, job)
+        self.assertNotIn("deviceRunner", job)
+
     def test_python_suites_are_opt_in_validated_and_do_not_stop_the_gradle_tasks(self):
         self.assertIn("pythonSuites        : (cfg.pythonSuites ?: [:]) as Map,", STEP)
         stage = STEP[STEP.index("stage('Run Python tests')"):STEP.index("stage('Build and check debug')")]
