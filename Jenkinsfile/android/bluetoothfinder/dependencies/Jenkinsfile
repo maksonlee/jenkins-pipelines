@@ -9,8 +9,13 @@ dependencyUpdates(
         gradleTasks: [
             ':app:testDebugUnitTest',
             ':app:lintDebug',
+            ':app:lintRelease',
             ':app:assembleDebug',
-            ':app:assembleDebugAndroidTest'
+            ':app:assembleDebugAndroidTest',
+            ':app:compileReleaseKotlin',
+            ':app:compileReleaseJavaWithJavac',
+            ':app:processReleaseResources',
+            ':app:processReleaseMainManifest'
         ]
     ]
 )

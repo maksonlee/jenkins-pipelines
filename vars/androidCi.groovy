@@ -10,6 +10,7 @@
 // commits since the previous build all say [skip ci] or [ci skip] is recorded as NOT_BUILT.
 // With kotlinInProcess, Kotlin compiles inside the Gradle process instead of a separate Kotlin daemon, so a project
 // whose Gradle heap is large still fits the shared container memory limit.
+// With gradleProperties, project properties are passed as -P arguments, for example a test build of its own package.
 // With pythonSuites, the project's Python unittest suites run first, in the pinned Python image; a failing suite
 // fails the build and the Gradle tasks still run.
 
@@ -196,6 +197,7 @@ def androidCiConfig(Map cfg) {
         gradleTasks         : (cfg.gradleTasks ?: ['nativeAndroidCi']) as List,
         maxWorkers          : cfg.maxWorkers,
         kotlinInProcess     : cfg.kotlinInProcess == true,
+        gradleProperties    : (cfg.gradleProperties ?: [:]) as Map,
         debugApkModules     : (cfg.debugApkModules ?: []) as List,
         androidTestModules  : (cfg.androidTestModules ?: []) as List,
         lintModules         : (cfg.lintModules ?: []) as List,
@@ -219,6 +221,12 @@ def androidCiConfig(Map cfg) {
     config.gradleTasks.each { task ->
         if (!(task.toString() ==~ /^[A-Za-z0-9:_.-]+$/)) {
             error "androidCi: invalid Gradle task '${task}'"
+        }
+    }
+    config.gradleProperties.each { name, value ->
+        if (!(name.toString() ==~ /^[A-Za-z][A-Za-z0-9_.]*$/) || !(value.toString() ==~ /^[A-Za-z0-9_.-]+$/) ||
+            name.toString().toLowerCase().startsWith('signing')) {
+            error "androidCi: invalid Gradle property '${name}'"
         }
     }
     if (config.maxWorkers != null && !(config.maxWorkers.toString() ==~ /^[1-9][0-9]?$/)) {
@@ -310,6 +318,7 @@ def androidCiBuild(Map config) {
     if (config.maxWorkers != null) {
         gradleArgs << "--max-workers=${config.maxWorkers}"
     }
+    config.gradleProperties.each { name, value -> gradleArgs << "-P${name}=${value}" }
     if (config.kotlinInProcess) {
         gradleArgs << '-Pkotlin.compiler.execution.strategy=in-process'
     }
@@ -374,9 +383,12 @@ def androidCiFinishTraced(Map config) {
             if (buildOutcome == 'success') {
                 summarize += ' --require-complete'
             }
-            if (sh(returnStatus: true, script: summarize) != 0 && buildOutcome == 'success') {
-                buildOutcome = 'failure'
-                currentBuild.result = 'FAILURE'
+            // The script may read the APKs with the SDK's own tools. It only reads the SDK.
+            withEnv(['ANDROID_HOME=/home/administrator/jenkins/android-cache/flutter-android-sdk']) {
+                if (sh(returnStatus: true, script: summarize) != 0 && buildOutcome == 'success') {
+                    buildOutcome = 'failure'
+                    currentBuild.result = 'FAILURE'
+                }
             }
         }
 

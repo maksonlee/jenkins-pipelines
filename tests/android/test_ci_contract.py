@@ -117,6 +117,21 @@ class AndroidCiContractTest(unittest.TestCase):
         self.assertEqual(sorted(name for name, text in jobs.items() if "kotlinInProcess: true" in text),
                          ["chinese-almanac", "cloud-cost-widgets", "taiwan-weather"])
 
+    def test_project_properties_are_opt_in_and_never_name_signing(self):
+        self.assertIn("gradleProperties    : (cfg.gradleProperties ?: [:]) as Map", STEP)
+        self.assertIn("name.toString().toLowerCase().startsWith('signing')", STEP)
+        self.assertIn('config.gradleProperties.each { name, value -> gradleArgs << "-P${name}=${value}" }', STEP)
+        jobs = {path.parent.parent.name: path.read_text() for path in (ROOT / "Jenkinsfile/android").glob("*/ci/Jenkinsfile")}
+        self.assertEqual(["bluetoothfinder"], sorted(name for name, text in jobs.items() if "gradleProperties:" in text))
+
+    def test_bluetoothfinder_judges_the_whole_host_validation(self):
+        job = (ROOT / "Jenkinsfile/android/bluetoothfinder/ci/Jenkinsfile").read_text()
+        for setting in ("gradleProperties: [isolatedTestApp: 'true']", "trace: true", "summaryScript: 'tool/test/ci_host_gate.py'"):
+            self.assertIn(setting, job)
+        for task in ("testDebugUnitTest", "lintRelease", "compileReleaseKotlin", "processReleaseMainManifest"):
+            self.assertIn(f"':app:{task}'", job)
+        self.assertNotRegex(job, r"':app:(bundle|package|assemble)Release")
+
     def test_python_suites_are_opt_in_validated_and_do_not_stop_the_gradle_tasks(self):
         self.assertIn("pythonSuites        : (cfg.pythonSuites ?: [:]) as Map,", STEP)
         stage = STEP[STEP.index("stage('Run Python tests')"):STEP.index("stage('Build and check debug')")]

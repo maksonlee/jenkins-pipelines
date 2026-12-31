@@ -25,6 +25,8 @@ It then runs `./gradlew <gradleTasks> --continue --console=plain --no-daemon` in
 - `kotlinInProcess: true` adds `-Pkotlin.compiler.execution.strategy=in-process`. Kotlin then compiles inside the
   Gradle process, without a separate Kotlin daemon that inherits the Gradle heap, so a project with a large Gradle
   heap stays within the container's 6 GB limit. The project's own settings are unchanged.
+- `gradleProperties: [name: 'value']` adds `-Pname=value`, for example to build a test package of its own. Names that
+  start with `signing` are refused.
 - Android user home is a writable directory in the workspace, with the worker's `debug.keystore` mounted
   read-only.
 - No release signing material, Play credentials or Artifactory upload is involved.
@@ -71,8 +73,9 @@ under a documentation commit is therefore still built. When the previous build r
 was rewritten so that its commit is no longer an ancestor, only the head commit's message counts. Manual builds
 always run.
 
-**Tracing and device tests (learn-chess).** With `trace: true`, the job also keeps the plain Gradle log, the Gradle
-version, the SDK platform list and before/after checkout state. It runs `summaryScript` from the repository, then
+**Tracing (learn-chess, bluetoothfinder) and device tests (learn-chess).** With `trace: true`, the job also keeps the plain Gradle log, the Gradle
+version, the SDK platform list and before/after checkout state. It runs `summaryScript` from the repository on
+the worker, with `ANDROID_HOME` set to the SDK of the builds; a script that fails after a good build fails the job. It then
 writes `run.json` and `summary.md` and archives everything as `ci-evidence.tar.gz`.
 
 `deviceRunner` adds a device stage, which:
@@ -242,7 +245,7 @@ and the Default listing statuses do not accept it.
 | Job | Settings |
 | --- | --- |
 | `android/beepbeep/{ci,release}` | branch `master`; internal (default), alpha or production; completed (default), draft or staged rollout; listing with release, or the store listing alone |
-| `android/bluetoothfinder/{ci,release}` | branch `2.x`; otherwise same as beepbeep |
+| `android/bluetoothfinder/{ci,release}` | branch `2.x`; CI also compiles and lints the release, builds the isolated test package and runs the host part of the project's validation (`tool/test/ci_host_gate.py`) as `summaryScript`; otherwise same as beepbeep |
 | `android/float-level/{ci,release}` | package `com.maksonlee.floatinglevel`; otherwise same as beepbeep |
 | `android/headshot-maker-android/{ci,release}` | package `com.maksonlee.headshotmaker`; otherwise same as beepbeep |
 | `android/ijing-learning/{ci,release}` | `main`; unit tests, debug lint and both debug APKs; signed AAB with upload certificate verification; internal (default) or alpha, completed, with the store listing from the same commit; separate Default store listing operation |

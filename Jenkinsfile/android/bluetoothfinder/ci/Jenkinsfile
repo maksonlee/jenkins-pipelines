@@ -1,12 +1,27 @@
 @Library('jenkins-shared-lib') _
 
-// Debug CI for maksonlee/bluetoothfinder 2.x: unit tests, debug lint and debug and instrumentation APKs.
+// CI for maksonlee/bluetoothfinder 2.x: the host part of the project's validation (docs/testing.md there). Gradle runs
+// in the container; ci_host_gate.py then judges its results and runs the tool, text and release checks. The APKs are
+// those of the isolated test package. gradleTasks are host_gate.GRADLE_TASKS of the project.
 androidCi(
     repo: 'bluetoothfinder',
     branch: '2.x',
-    gradleTasks: [':app:testDebugUnitTest', ':app:lintDebug', ':app:assembleDebug', ':app:assembleDebugAndroidTest'],
+    gradleTasks: [
+        ':app:testDebugUnitTest',
+        ':app:lintDebug',
+        ':app:lintRelease',
+        ':app:assembleDebug',
+        ':app:assembleDebugAndroidTest',
+        ':app:compileReleaseKotlin',
+        ':app:compileReleaseJavaWithJavac',
+        ':app:processReleaseResources',
+        ':app:processReleaseMainManifest'
+    ],
+    gradleProperties: [isolatedTestApp: 'true'],
     debugApkModules: ['app'],
     androidTestModules: ['app'],
     lintModules: ['app'],
-    unitTestTasks: ['app': 'testDebugUnitTest']
+    unitTestTasks: ['app': 'testDebugUnitTest'],
+    trace: true,
+    summaryScript: 'tool/test/ci_host_gate.py'
 )
