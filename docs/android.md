@@ -86,8 +86,8 @@ version, the SDK platform list and before/after checkout state. It runs `summary
 the worker, with `ANDROID_HOME` set to the SDK of the builds; a script that fails after a good build fails the job. It then
 writes `run.json` and `summary.md` and archives everything as `ci-evidence.tar.gz`.
 
-`deviceRunner` adds a device stage. No job sets it: learn-chess runs its device tests outside Jenkins and
-bluetoothfinder in a job of its own (below), on phones, so a green CI job says nothing about a device. The stage:
+`deviceRunner` adds a device stage. No job sets it: learn-chess and bluetoothfinder run their device tests outside
+Jenkins, on phones, so a green CI job says nothing about a device. The stage:
 
 - checks the APK hashes;
 - starts the prepared CI emulator `ci-api34` (Android 34 AOSP, Pixel 2) on the owner's Windows PC, which has run
@@ -249,38 +249,12 @@ and `default-listing` operations.
 `PLAY_RELEASE_STATUS=inProgress` is a staged rollout ([play.md](play.md#staged-rollout)). The guarded Internal modes
 and the Default listing statuses do not accept it.
 
-## Complete validation for a release (bluetoothfinder)
-
-`android/bluetoothfinder/validate` uses `androidValidation` (`vars/androidValidation.groovy`, scripts in
-`resources/android/validation/`). The `ci` job beside it checks every push. The validation runs the same Gradle tasks in
-the same container and then the project's `tool/test/run_all_tests.sh --full --release` with the devices of the agent.
-
-- **Started by hand only.** The job has no trigger, because a run needs the phones and the executor for about an hour.
-  `GIT_REF` takes the full SHA of a commit on the branch, or is empty for the newest one. `MODE` is `full-release`
-  (default), where every phone runs the complete suite, as a release candidate needs, or `full`, where they share it.
-- **Result.** `judge.py` reads what the run left: the revision, the mode, unchanged sources, a result for every stage
-  and the SHA-256 of both APKs. Green is a complete pass only. Unstable means that something could not run, such as a
-  missing phone. Red is a failure, missing or contradictory evidence, or a failed Gradle task, after which no device is
-  used. `evidence/verdict.json` says why. A good exit status never replaces missing evidence.
-- **Devices.** The project's tool reserves them with a lock file that every checkout, job and session of the agent
-  shares, and waits for them. It prepares the phones, installs only the isolated test package and puts everything back,
-  also when a build is aborted. After a build that was killed, `phone-test list` shows a phone that is still prepared.
-- **The microphone check is not part of it** and no setting starts it.
-
-The executor is busy for the whole run, and other builds wait meanwhile.
-
-Setup, once: put the description of the agent's devices at the path that `deviceConfig` names, with absolute paths for
-its hooks, release APKs and `lockFile` (the project's `tool/test/device_config.example.json` shows the format); push
-this repository; run `admin/seed-jobs` after approving the changed Job DSL script; start the new job once by hand, which
-gives it its parameters.
-
 ## Projects
 
 | Job | Settings |
 | --- | --- |
 | `android/beepbeep/{ci,release}` | branch `master`; internal (default), alpha or production; completed (default), draft or staged rollout; listing with release, or the store listing alone |
 | `android/bluetoothfinder/{ci,release}` | branch `2.x`; CI also compiles and lints the release, builds the isolated test package and runs the host part of the project's validation (`tool/test/ci_host_gate.py`) as `summaryScript`; otherwise same as beepbeep |
-| `android/bluetoothfinder/validate` | by hand, for a release; the complete validation with phones and emulators, see above |
 | `android/float-level/{ci,release}` | package `com.maksonlee.floatinglevel`; otherwise same as beepbeep |
 | `android/headshot-maker-android/{ci,release}` | package `com.maksonlee.headshotmaker`; otherwise same as beepbeep |
 | `android/ijing-learning/{ci,release}` | `main`; unit tests, debug lint and both debug APKs; signed AAB with upload certificate verification; internal (default) or alpha, completed, with the store listing from the same commit; separate Default store listing operation |

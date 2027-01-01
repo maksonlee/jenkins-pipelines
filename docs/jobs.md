@@ -8,7 +8,6 @@ project.
 | Job | Trigger | Purpose |
 | --- | --- | --- |
 | `android/<repo>/ci` | GitHub push | `androidCi`: unit tests, debug lint, debug and instrumentation APKs. No signing material. |
-| `android/bluetoothfinder/validate` | manual | `androidValidation`: the project's complete validation of a release candidate, with the phones of the agent and the emulators. No signing material. |
 | `android/<repo>/release` | manual | `androidRelease`: tests, signed AAB, verification, approval, Google Play upload. |
 | `flutter/<repo>/ci` | GitHub push | `flutterCi`: quality gates and a debug AAB uploaded to Artifactory snapshots. |
 | `flutter/<repo>/release` | manual | `flutterRelease`: quality gates, signed AAB, approval, Google Play upload. |
