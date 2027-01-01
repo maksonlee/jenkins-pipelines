@@ -34,6 +34,7 @@ class FakePlay:
         self.calls = []
         self.bundles = list(bundles)
         self.uploaded_code = uploaded_code
+        self.images = {}  # Image type: the hashes that Google Play holds.
 
     def __call__(self, method, url, token=None, data=None, content_type="application/json", timeout=300):
         self.calls.append((method, url.replace(APP, "APP").replace(UPLOAD, "UPLOAD"), data))
@@ -45,6 +46,8 @@ class FakePlay:
             return {"bundles": [{"versionCode": code} for code in self.bundles]}
         if "/bundles?uploadType=media" in url:
             return {"versionCode": self.uploaded_code}
+        if method == "GET" and "/listings/" in url:
+            return {"images": [{"sha256": value} for value in self.images.get(url.rsplit("/", 1)[1], ())]}
         return {}
 
 
@@ -347,14 +350,16 @@ class PlayToolsTest(unittest.TestCase):
         (listing / "graphics/phone-screenshots/2.jpg").write_bytes(b"jpg")
         (listing / "graphics/phone-screenshots/1.png").write_bytes(b"png")
         (listing / "graphics/icon/notes.txt").write_text("ignored")
+        self.fake.images["phoneScreenshots"] = [hashlib.sha256(b"old").hexdigest()]
         self.run_upload(metadata_root=str(root))
-        self.assertEqual(self.methods()[3:7], [
+        self.assertEqual(self.methods()[3:8], [
             ("PUT", "APP/edits/edit-1/listings/en-US"),
+            ("GET", "APP/edits/edit-1/listings/en-US/phoneScreenshots"),
             ("DELETE", "APP/edits/edit-1/listings/en-US/phoneScreenshots"),
             ("POST", "UPLOAD/edits/edit-1/listings/en-US/phoneScreenshots?uploadType=media"),
             ("POST", "UPLOAD/edits/edit-1/listings/en-US/phoneScreenshots?uploadType=media"),
         ])
-        self.assertEqual([call[2] for call in self.fake.calls[5:7]], [b"png", b"jpg"])
+        self.assertEqual([call[2] for call in self.fake.calls[6:8]], [b"png", b"jpg"])
 
         # Google Play titles hold at most 30 characters; every listing tool refuses a longer one before writing.
         (listing / "title.txt").write_text("T" * 31, encoding="utf-8")
