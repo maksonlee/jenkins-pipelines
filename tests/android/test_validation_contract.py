@@ -110,8 +110,10 @@ class RunTest(Workspace):
         script.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > ../arguments\n{tool}\n')
         (self.evidence / "gradle.log").write_text("log")
         settings = {"DEVICE_CONFIG": "/devices.json", "VALIDATION_MODE": mode, "GRADLE_EXIT": gradle, **more}
+        # What the shell of a build has: no profile has added anything to its PATH.
+        shell = {"PATH": "/usr/bin:/bin", "HOME": str(self.workspace / "home"), "ANDROID_HOME": str(self.workspace / "sdk")}
         return subprocess.Popen(["bash", str(SCRIPTS / "run.sh")], cwd=self.workspace, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                env=environment(settings))
+                                env={**environment(settings), **shell})
 
     def arguments(self, *args, **more):
         with self.run_script(*args, **more) as process:
@@ -126,6 +128,15 @@ class RunTest(Workspace):
         code, arguments = self.arguments("host", gradle="1", tool="exit 1")
         self.assertEqual((1, "--host-only"), (code, arguments[0]))
         self.assertNotIn("--config", arguments)
+
+    def test_the_project_finds_the_commands_for_the_devices(self):
+        commands = [self.workspace / name for name in ("sdk/platform-tools/adb", "home/.local/bin/phone-test", "home/.local/bin/win-emulator")]
+        for command in commands:
+            command.parent.mkdir(parents=True, exist_ok=True)
+            command.write_text("#!/bin/bash\n")
+            command.chmod(0o755)
+        code, _ = self.arguments("full", tool="command -v adb phone-test win-emulator > ../commands")
+        self.assertEqual((0, [str(command) for command in commands]), (code, (self.workspace / "commands").read_text().splitlines()))
 
     def test_the_exit_status_is_that_of_the_project(self):
         for status in (1, 3, 7):

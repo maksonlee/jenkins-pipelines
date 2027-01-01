@@ -10,6 +10,8 @@ set -euo pipefail
 config="${NATIVE_ANDROID_DEVICE_CONFIG:?NATIVE_ANDROID_DEVICE_CONFIG is required}"
 mode="${NATIVE_ANDROID_VALIDATION_MODE:?NATIVE_ANDROID_VALIDATION_MODE is required}"
 output="$PWD/evidence/validation"
+# The shell of a build reads no profile, so adb and this host's phone-test and win-emulator are not on its PATH.
+export PATH="$PATH:$HOME/.local/bin:${ANDROID_HOME:?ANDROID_HOME is required}/platform-tools"
 command=(bash tool/test/run_all_tests.sh)
 case "$mode" in
     full) command+=(--full) ;;
