@@ -55,52 +55,36 @@ class Workspace(unittest.TestCase):
         return commit
 
 
-class PushedRevisionTest(Workspace):
-    def revision(self, minute, previous="", ref="", expect=0):
-        """What a build that was started in this minute validates, now that it has the executor."""
+class RevisionTest(Workspace):
+    def revision(self, ref="", expect=0):
         self.git("checkout", "--quiet", "2.x")
-        result = subprocess.run(["bash", str(SCRIPTS / "pushed-revision.sh")], cwd=self.source, capture_output=True, text=True, env=environment({
-            "BRANCH": "2.x", "GIT_REF": ref, "PREVIOUS_COMMIT": previous, "STARTED_MILLIS": (START + minute * 60) * 1000 + 250}))
+        result = subprocess.run(["bash", str(SCRIPTS / "revision.sh")], cwd=self.source, capture_output=True, text=True,
+                                env=environment({"BRANCH": "2.x", "GIT_REF": ref}))
         self.assertEqual(result.returncode, expect, result.stderr)
         if expect == 0:
             self.assertEqual(result.stdout.strip(), self.git("rev-parse", "HEAD"))
         return result.stdout.strip()
 
-    def test_every_push_is_validated_as_it_was_however_long_its_build_waited(self):
-        before = self.commit(0)
-        self.commit(10)
-        first = self.commit(11)     # Pushed with the one before it, in minute 12.
-        second = self.commit(20)    # Pushed in minute 20, while the first build still waits.
-        third = self.commit(31)
-        self.assertEqual(first, self.revision(12, before))
-        self.assertEqual(second, self.revision(20, first))
-        self.assertEqual(third, self.revision(33, second))
-
-    def test_a_wrong_clock_never_hides_a_new_revision(self):
-        before = self.commit(0)
-        late = self.commit(10)      # The computer that made it was minutes ahead of Jenkins.
-        self.assertEqual(late, self.revision(5, before))
-        # Nothing new at all: a build that somebody started by hand.
-        self.assertEqual(late, self.revision(50, late))
-        # Without a build before it, or after the branch was rewritten.
-        for previous in ("", "0" * 40, "not a commit"):
-            self.assertEqual(late, self.revision(50, previous))
-        self.assertEqual(late, self.revision(-5))
+    def test_without_a_name_it_is_the_newest_commit_of_the_branch(self):
+        self.commit(0)
+        newest = self.commit(10)
+        self.git("commit", "--quiet", "--allow-empty", "-m", "Not pushed yet")
+        self.assertEqual(newest, self.revision())
 
     def test_a_named_revision_has_to_be_on_the_branch(self):
-        older, tip = self.commit(0), self.commit(10)
-        self.assertEqual(older, self.revision(50, tip, ref=older))
+        older, _ = self.commit(0), self.commit(10)
+        self.assertEqual(older, self.revision(older))
         self.git("checkout", "--quiet", "-b", "other")
         self.git("commit", "--quiet", "--allow-empty", "-m", "Not pushed to the branch")
         elsewhere = self.git("rev-parse", "HEAD")
         for ref in (elsewhere, older[:12], "2.x", "HEAD", "0" * 40, "--help"):
             with self.subTest(ref=ref):
-                self.assertEqual("", self.revision(50, ref=ref, expect=1))
+                self.assertEqual("", self.revision(ref, expect=1))
 
     def test_a_shallow_or_dirty_checkout_is_refused(self):
         self.commit(0)
         (self.source / "left-over").write_text("x")
-        self.revision(50, expect=1)
+        self.revision(expect=1)
 
 
 class RunTest(Workspace):
@@ -251,15 +235,11 @@ class JobContractTest(unittest.TestCase):
         self.assertEqual({path.name for path in SCRIPTS.iterdir() if path.is_file()},
                          set(re.findall(r"libraryResource\('android/validation/([^']+)'\)", STEP)))
 
-    def test_every_push_has_a_build_of_its_own(self):
-        code = "\n".join(line for line in STEP.splitlines() if not line.strip().startswith("//"))
-        self.assertIn("githubPush()", code)
-        self.assertNotIn("disableConcurrentBuilds", code)
-        # The executor and the stage timeouts come after the build has started, so waiting costs nothing.
-        self.assertLess(code.index("agent none"), code.index("agent { label 'ssh-agent-with-docker' }"))
-        self.assertNotIn("timeout(", code[:code.index("stages {")])
-        self.assertIn('"NATIVE_ANDROID_STARTED_MILLIS=${currentBuild.startTimeInMillis}"', code)
-        self.assertIn("env.NATIVE_ANDROID_SOURCE_COMMIT = sh(", code)
+    def test_only_somebody_starts_it(self):
+        for text in (STEP, JOB):
+            self.assertNotRegex(text, r"triggers\s*\{|githubPush|pollSCM|cron\(|upstream\(")
+        self.assertIn("checkout(poll: false,", STEP)
+        self.assertIn("choices: ['full-release', 'full']", STEP)
         self.assertNotIn("validate", re.sub(r"(?m)^//.*$", "", CI))
 
     def test_only_a_complete_pass_is_green(self):

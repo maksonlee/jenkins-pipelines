@@ -2,8 +2,8 @@
 
 // CI for maksonlee/bluetoothfinder 2.x: the host part of the project's validation (docs/testing.md there). Gradle runs
 // in the container; ci_host_gate.py then judges its results and runs the tool, text and release checks. The APKs are
-// those of the isolated test package. gradleTasks are host_gate.GRADLE_TASKS of the project. This is the quick answer to
-// a push; the validate job beside it runs the rest, with the devices.
+// those of the isolated test package. gradleTasks are host_gate.GRADLE_TASKS of the project. This is the check of
+// every push; the validate job beside it runs the rest, with the devices, when a release needs it.
 androidCi(
     repo: 'bluetoothfinder',
     branch: '2.x',

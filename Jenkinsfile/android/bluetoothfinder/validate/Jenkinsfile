@@ -1,8 +1,8 @@
 @Library('jenkins-shared-lib') _
 
-// The complete validation of every pushed revision of maksonlee/bluetoothfinder 2.x, with the phones of this agent and
-// the emulators (docs/testing.md there): what tool/test/run_all_tests.sh --full does in a working copy. gradleTasks are
-// those of the CI job, host_gate.GRADLE_TASKS of the project. MODE full-release is the one for a release candidate.
+// The complete validation of a release candidate of maksonlee/bluetoothfinder 2.x, with the phones of this agent and the
+// emulators (docs/testing.md there): what tool/test/run_all_tests.sh --full --release does in a working copy. Started by
+// hand only. gradleTasks are those of the CI job, host_gate.GRADLE_TASKS of the project.
 // The microphone check is no part of it: somebody has to ask for it, in the project.
 androidValidation(
     repo: 'bluetoothfinder',

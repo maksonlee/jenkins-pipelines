@@ -1,14 +1,12 @@
-// Complete validation of every pushed revision of a native Android project: its Gradle tasks in the build container,
+// Complete validation of a revision of a native Android project, for a release: its Gradle tasks in the build container,
 // then the project's own validation with the phones and emulators of this agent. Called from a project's thin
-// Jenkinsfile, beside its androidCi job, which stays the quick answer:
+// Jenkinsfile, beside its androidCi job, which checks every push:
 //
 //     androidValidation(repo: 'bluetoothfinder', branch: '2.x', gradleTasks: [...], deviceConfig: '/…/test-devices.json', ...)
 //
-// Each push starts a build of its own at once. It waits for the executor and then takes the revision that was pushed,
-// not the branch as it is by then (pushed-revision.sh). So there is no disableConcurrentBuilds here: it would merge the
-// pushes that wait into one build. The agent has one executor, and the project's tool lets one run at a time use the
-// devices. Only commits of the branch are accepted, because the phones are personal ones. A push whose commits all say
-// [skip ci] ends as NOT_BUILT.
+// Somebody starts it: it has no trigger, because it needs the phones and the executor for the whole run. GIT_REF names
+// the release candidate (revision.sh). Only commits of the branch are accepted, because the phones are personal ones.
+// The project's tool lets one run at a time use the devices.
 //
 // The job reads no signing material and never starts a microphone. It is green only for a complete pass: a stage that
 // could not run makes it unstable; a failure, missing evidence or evidence of another revision makes it red. See
@@ -26,20 +24,16 @@ def call(Map cfg) {
 
         options {
             timestamps()
+            disableConcurrentBuilds()
             skipDefaultCheckout()
-            // No timeout for the whole build: it may wait for the builds of several earlier pushes.
             buildDiscarder(logRotator(numToKeepStr: '60', artifactNumToKeepStr: '20'))
-        }
-
-        triggers {
-            githubPush()
         }
 
         parameters {
             string(name: 'GIT_REF', defaultValue: '', trim: true,
                 description: "Full SHA of a commit on ${config.branch} to validate; empty for the newest one")
-            choice(name: 'MODE', choices: ['full', 'full-release'],
-                description: 'full-release: every phone runs the complete suite, as a release candidate needs')
+            choice(name: 'MODE', choices: ['full-release', 'full'],
+                description: 'full-release: every phone runs the complete suite, as a release candidate needs; full: the phones share it')
         }
 
         stages {
@@ -57,8 +51,7 @@ def call(Map cfg) {
                                 env.NATIVE_ANDROID_GRADLE_EXIT = 'not run'
                                 deleteDir()
                                 dir('source') {
-                                    // Polling stays enabled so that the GitHub push trigger matches this repository.
-                                    checkout(scmGit(
+                                    checkout(poll: false, scm: scmGit(
                                         branches: [[name: "refs/heads/${config.branch}"]],
                                         extensions: [cloneOption(honorRefspec: true, noTags: true, shallow: false)],
                                         userRemoteConfigs: [[
@@ -67,29 +60,17 @@ def call(Map cfg) {
                                             url: "git@github.com:maksonlee/${config.repo}.git"
                                         ]]
                                     ))
-                                    def previous = androidCi.androidCiPreviousCommit()
-                                    withEnv([
-                                        "NATIVE_ANDROID_GIT_REF=${(params.GIT_REF ?: '').toLowerCase()}",
-                                        "NATIVE_ANDROID_STARTED_MILLIS=${currentBuild.startTimeInMillis}",
-                                        "NATIVE_ANDROID_PREVIOUS_COMMIT=${previous}"
-                                    ]) {
+                                    withEnv(["NATIVE_ANDROID_GIT_REF=${(params.GIT_REF ?: '').toLowerCase()}"]) {
                                         env.NATIVE_ANDROID_SOURCE_COMMIT = sh(returnStdout: true,
-                                            script: libraryResource('android/validation/pushed-revision.sh')).trim()
-                                        if (!currentBuild.getBuildCauses('com.cloudbees.jenkins.GitHubPushCause').isEmpty() &&
-                                            sh(returnStatus: true, script: libraryResource('android/ci/skip-ci.sh')) == 0) {
-                                            env.NATIVE_ANDROID_SKIPPED = 'true'
-                                            currentBuild.result = 'NOT_BUILT'
-                                        }
+                                            script: libraryResource('android/validation/revision.sh')).trim()
                                     }
                                 }
-                                currentBuild.description = "${config.repo} ${env.NATIVE_ANDROID_SOURCE_COMMIT.take(12)} ${params.MODE}" +
-                                    (env.NATIVE_ANDROID_SKIPPED == 'true' ? ' skipped by [skip ci]' : '')
+                                currentBuild.description = "${config.repo} ${env.NATIVE_ANDROID_SOURCE_COMMIT.take(12)} ${params.MODE}"
                             }
                         }
                     }
 
                     stage('Build and check') {
-                        when { expression { env.NATIVE_ANDROID_SKIPPED != 'true' } }
                         options { timeout(time: config.timeoutMinutes, unit: 'MINUTES') }
                         steps {
                             script {
@@ -104,7 +85,6 @@ def call(Map cfg) {
                     }
 
                     stage('Validate') {
-                        when { expression { env.NATIVE_ANDROID_SKIPPED != 'true' } }
                         // It may wait for the devices first, which a session on this host can hold for a whole run.
                         options { timeout(time: config.deviceTimeoutMinutes, unit: 'MINUTES') }
                         steps {
@@ -117,7 +97,7 @@ def call(Map cfg) {
                 post {
                     always {
                         script {
-                            if (env.NATIVE_ANDROID_SOURCE_COMMIT && env.NATIVE_ANDROID_SKIPPED != 'true') {
+                            if (env.NATIVE_ANDROID_SOURCE_COMMIT) {
                                 catchError(buildResult: 'FAILURE', message: 'Could not archive the evidence', catchInterruptions: false) {
                                     dir('evidence') {
                                         writeFile file: 'source-commit.txt', text: env.NATIVE_ANDROID_SOURCE_COMMIT + '\n'

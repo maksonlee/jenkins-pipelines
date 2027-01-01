@@ -249,20 +249,15 @@ and `default-listing` operations.
 `PLAY_RELEASE_STATUS=inProgress` is a staged rollout ([play.md](play.md#staged-rollout)). The guarded Internal modes
 and the Default listing statuses do not accept it.
 
-## Complete validation of every push (bluetoothfinder)
+## Complete validation for a release (bluetoothfinder)
 
 `android/bluetoothfinder/validate` uses `androidValidation` (`vars/androidValidation.groovy`, scripts in
-`resources/android/validation/`). The `ci` job beside it stays the quick answer to a push. The validation runs the same
-Gradle tasks in the same container and then the project's `tool/test/run_all_tests.sh --full` with the devices of the
-agent.
+`resources/android/validation/`). The `ci` job beside it checks every push. The validation runs the same Gradle tasks in
+the same container and then the project's `tool/test/run_all_tests.sh --full --release` with the devices of the agent.
 
-- **Every push has a build of its own.** The job has `githubPush()` and no `disableConcurrentBuilds()`, which would
-  merge the pushes that wait into one build. A build starts with the push, waits for the executor, and then checks out
-  the newest commit that was on the branch when it started, not the branch as it is by then. GitHub's push trigger does
-  not hand over the SHA, so the choice goes by the committer time: a commit that was made before an earlier push but
-  pushed after it is validated with that earlier push. A push whose commits all say `[skip ci]` ends as `NOT_BUILT`.
-- **By hand.** `GIT_REF` takes the full SHA of a commit on the branch, `MODE` `full` (default) or `full-release`, where
-  every phone runs the complete suite, as a release candidate needs.
+- **Started by hand only.** The job has no trigger, because a run needs the phones and the executor for about an hour.
+  `GIT_REF` takes the full SHA of a commit on the branch, or is empty for the newest one. `MODE` is `full-release`
+  (default), where every phone runs the complete suite, as a release candidate needs, or `full`, where they share it.
 - **Result.** `judge.py` reads what the run left: the revision, the mode, unchanged sources, a result for every stage
   and the SHA-256 of both APKs. Green is a complete pass only. Unstable means that something could not run, such as a
   missing phone. Red is a failure, missing or contradictory evidence, or a failed Gradle task, after which no device is
@@ -272,12 +267,12 @@ agent.
   also when a build is aborted. After a build that was killed, `phone-test list` shows a phone that is still prepared.
 - **The microphone check is not part of it** and no setting starts it.
 
-The executor is busy for the whole run (about half an hour), and other builds wait meanwhile.
+The executor is busy for the whole run, and other builds wait meanwhile.
 
 Setup, once: put the description of the agent's devices at the path that `deviceConfig` names, with absolute paths for
 its hooks, release APKs and `lockFile` (the project's `tool/test/device_config.example.json` shows the format); push
 this repository; run `admin/seed-jobs` after approving the changed Job DSL script; start the new job once by hand, which
-validates the newest commit and registers its push trigger.
+gives it its parameters.
 
 ## Projects
 
@@ -285,7 +280,7 @@ validates the newest commit and registers its push trigger.
 | --- | --- |
 | `android/beepbeep/{ci,release}` | branch `master`; internal (default), alpha or production; completed (default), draft or staged rollout; listing with release, or the store listing alone |
 | `android/bluetoothfinder/{ci,release}` | branch `2.x`; CI also compiles and lints the release, builds the isolated test package and runs the host part of the project's validation (`tool/test/ci_host_gate.py`) as `summaryScript`; otherwise same as beepbeep |
-| `android/bluetoothfinder/validate` | every push to `2.x`; the complete validation with phones and emulators, see above |
+| `android/bluetoothfinder/validate` | by hand, for a release; the complete validation with phones and emulators, see above |
 | `android/float-level/{ci,release}` | package `com.maksonlee.floatinglevel`; otherwise same as beepbeep |
 | `android/headshot-maker-android/{ci,release}` | package `com.maksonlee.headshotmaker`; otherwise same as beepbeep |
 | `android/ijing-learning/{ci,release}` | `main`; unit tests, debug lint and both debug APKs; signed AAB with upload certificate verification; internal (default) or alpha, completed, with the store listing from the same commit; separate Default store listing operation |
