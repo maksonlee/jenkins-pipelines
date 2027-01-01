@@ -4,5 +4,5 @@
 // ../ci/Jenkinsfile on the result and pushes the change when they pass.
 dependencyUpdates(
     repo: 'learn-chess',
-    upgrade: [gradleTasks: ['nativeAndroidCi'], maxWorkers: 2]
+    upgrade: [gradleTasks: ['nativeAndroidCi'], maxWorkers: 2, memoryGb: 8]
 )

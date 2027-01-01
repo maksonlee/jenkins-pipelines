@@ -7,6 +7,7 @@ androidCi(
     repo: 'learn-chess',
     gradleTasks: ['nativeAndroidCi'],
     maxWorkers: 2,
+    memoryGb: 8, // nativeAndroidCi runs the page tests, a third large JVM beside Gradle and Kotlin.
     debugApkModules: ['app'],
     androidTestModules: ['app'],
     lintModules: ['app'],

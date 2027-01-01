@@ -26,7 +26,8 @@ It then runs `./gradlew <gradleTasks> --continue --console=plain --no-daemon` in
   Gradle process, without a separate Kotlin daemon that inherits the Gradle heap, so a project with a large Gradle
   heap stays within the container's 6 GB limit. The project's own settings are unchanged.
 - `memoryGb: 8` raises the container's memory limit for one project, from 6 to 10 GB; its `dependencies` job takes the
-  same value in `upgrade`. bluetoothfinder uses it, because its page tests are a third large JVM beside Gradle and Kotlin.
+  same value in `upgrade`. bluetoothfinder and learn-chess use it, because their page tests are a third large JVM beside
+  Gradle and Kotlin.
 - `gradleProperties: [name: 'value']` adds `-Pname=value`, for example to build a test package of its own. Names that
   start with `signing` are refused.
 - Android user home is a writable directory in the workspace, with the worker's `debug.keystore` mounted
@@ -258,7 +259,7 @@ and the Default listing statuses do not accept it.
 | `android/gst-stream-wall/ci` | own Jenkinsfile: unit tests, debug lint and the shell debug APK in the gst image; one Gradle worker |
 | `android/termstay/ci` | own Jenkinsfile and image (Ubuntu 26.04 with the packages its DEVELOPMENT.md lists): the repository's setup script and `tool/build-android.ps1 -Abi x86_64`, with its own toolchains cached on the agent |
 | `android/veil-android/ci` | own Jenkinsfile and image (Android image plus Rust 1.98.0 with four Android targets and Clippy): the native crate's `cargo test` and `cargo clippy` with warnings denied, as the repository documents them, then the documented full gate with one worker, strict dependency verification and in-process Kotlin; a build that passed archives `ci-passed.txt`, the commit it built, which only `android/veil-android/release` may copy |
-| `android/learn-chess/ci` | device runners' Python tests, `nativeAndroidCi` (with the content validator's own tests), traced evidence, honors `[skip ci]`; no device tests, which the project runs on phones |
+| `android/learn-chess/ci` | device runners' Python tests, `nativeAndroidCi` (with the content validator's own tests and the page tests), traced evidence, honors `[skip ci]`; no device tests, which the project runs on phones |
 | `android/learn-chess/release` | core, lesson and content-validator tests, app unit tests, debug lint; alpha (default), internal or production; completed (default), draft or staged rollout; bundle and release notes only; signer checked against Vault; approval warns about a release in review |
 | `android/learn-go-board-game/{ci,release}` | core, lesson and content-validator tests, app unit tests, debug lint, debug APKs; release adds release lint, alpha (default), internal or production, completed (default), draft or staged rollout, bundle and release notes with the store listing from `app/src/main/play/listings` in the same edit, or that store listing alone; approval warns about a release in review |
 | `android/cloud-cost-widgets/ci` | `nativeAndroidCi` for the phone and Wear OS apps; Kotlin compiled in-process |

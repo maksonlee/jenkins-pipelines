@@ -124,7 +124,7 @@ class AndroidCiContractTest(unittest.TestCase):
         self.assertIn("def resourceArgs(int memoryGb = 6)", limits)
         self.assertIn("if (memoryGb < 6 || memoryGb > 10)", limits)
         jobs = {path.parent.parent.name: path.read_text() for path in (ROOT / "Jenkinsfile/android").glob("*/ci/Jenkinsfile")}
-        self.assertEqual(["bluetoothfinder"], sorted(name for name, text in jobs.items() if "memoryGb:" in text))
+        self.assertEqual(["bluetoothfinder", "learn-chess"], sorted(name for name, text in jobs.items() if "memoryGb:" in text))
 
     def test_project_properties_are_opt_in_and_never_name_signing(self):
         self.assertIn("gradleProperties    : (cfg.gradleProperties ?: [:]) as Map", STEP)
