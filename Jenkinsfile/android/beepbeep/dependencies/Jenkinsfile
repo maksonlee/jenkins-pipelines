@@ -8,9 +8,11 @@ dependencyUpdates(
     upgrade: [
         gradleTasks: [
             ':app:testDebugUnitTest',
+            ':app:testDebugPages',
             ':app:lintDebug',
             ':app:assembleDebug',
             ':app:assembleDebugAndroidTest'
-        ]
+        ],
+        memoryGb: 8
     ]
 )

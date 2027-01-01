@@ -12,7 +12,7 @@ androidCi(
     androidTestModules: ['app'],
     lintModules: ['app'],
     unitTestTasks: [
-        'app': 'testDebugUnitTest',
+        'app': ['testDebugUnitTest', 'testDebugPages'],
         'core/chess': 'test',
         'core/lesson': 'test',
         'tools/content-validator': 'test'

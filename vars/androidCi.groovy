@@ -11,6 +11,7 @@
 // With kotlinInProcess, Kotlin compiles inside the Gradle process instead of a separate Kotlin daemon, so a project
 // whose Gradle heap is large still fits the shared container memory limit.
 // memoryGb raises that limit for one project (default 6).
+// unitTestTasks names the test task of each module, or a list of them, whose JUnit XML is kept and published.
 // With gradleProperties, project properties are passed as -P arguments, for example a test build of its own package.
 // With pythonSuites, the project's Python unittest suites run first, in the pinned Python image; a failing suite
 // fails the build and the Gradle tasks still run.
@@ -239,7 +240,7 @@ def androidCiConfig(Map cfg) {
             error "androidCi: invalid module path '${module}'"
         }
     }
-    config.unitTestTasks.values().each { task ->
+    config.unitTestTasks.values().flatten().each { task ->
         if (!(task.toString() ==~ /^[A-Za-z0-9_]+$/)) {
             error "androidCi: invalid unit test task '${task}'"
         }
@@ -347,7 +348,7 @@ def androidCiCollect(Map config) {
         "NATIVE_ANDROID_ANDROID_TEST_MODULES=${config.androidTestModules.join(' ')}",
         "NATIVE_ANDROID_LINT_MODULES=${config.lintModules.join(' ')}",
         "NATIVE_ANDROID_FLAT_APP_EVIDENCE=${config.flatAppEvidence}",
-        "NATIVE_ANDROID_UNIT_TEST_TASKS=${config.unitTestTasks.collect { module, task -> "${module}:${task}" }.join(' ')}"
+        "NATIVE_ANDROID_UNIT_TEST_TASKS=${config.unitTestTasks.collect { module, tasks -> ([] + tasks).collect { task -> "${module}:${task}" } }.flatten().join(' ')}"
     ]) {
         sh libraryResource('android/ci/collect-evidence.sh')
     }

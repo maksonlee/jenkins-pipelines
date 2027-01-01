@@ -134,11 +134,12 @@ class JobDefinitionTest(unittest.TestCase):
         tasks = re.search(r"gradleTasks:\s*\[([^\]]+)\]", ci)
         self.assertIsNotNone(tasks)
         self.assertEqual(re.findall(r"'([^']+)'", tasks.group(1)), [
-            ":app:testDebugUnitTest", ":app:lintDebug", ":app:assembleDebug", ":app:assembleDebugAndroidTest",
+            ":app:testDebugUnitTest", ":app:testDebugPages", ":app:lintDebug", ":app:assembleDebug",
+            ":app:assembleDebugAndroidTest",
         ])
         for evidence in (
             "debugApkModules: ['app']", "androidTestModules: ['app']",
-            "lintModules: ['app']", "unitTestTasks: ['app': 'testDebugUnitTest']",
+            "lintModules: ['app']", "unitTestTasks: ['app': ['testDebugUnitTest', 'testDebugPages']]",
         ):
             self.assertIn(evidence, ci)
         self.assertIn("androidRelease(", release)

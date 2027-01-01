@@ -8,11 +8,15 @@
 androidCi(
     repo: 'beepbeep',
     branch: 'master',                                   // default main
-    gradleTasks: [':app:testDebugUnitTest', ':app:lintDebug', ':app:assembleDebug', ':app:assembleDebugAndroidTest'],
+    gradleTasks: [
+        ':app:testDebugUnitTest', ':app:testDebugPages', ':app:lintDebug', ':app:assembleDebug',
+        ':app:assembleDebugAndroidTest'
+    ],
+    memoryGb: 8,                                        // default 6
     debugApkModules: ['app'],
     androidTestModules: ['app'],
     lintModules: ['app'],
-    unitTestTasks: ['app': 'testDebugUnitTest']
+    unitTestTasks: ['app': ['testDebugUnitTest', 'testDebugPages']]
 )
 ```
 
@@ -26,8 +30,8 @@ It then runs `./gradlew <gradleTasks> --continue --console=plain --no-daemon` in
   Gradle process, without a separate Kotlin daemon that inherits the Gradle heap, so a project with a large Gradle
   heap stays within the container's 6 GB limit. The project's own settings are unchanged.
 - `memoryGb: 8` raises the container's memory limit for one project, from 6 to 10 GB; its `dependencies` job takes the
-  same value in `upgrade`. bluetoothfinder and learn-chess use it, because their page tests are a third large JVM beside
-  Gradle and Kotlin.
+  same value in `upgrade`. The projects with page tests (`:app:testDebugPages`, whole pages drawn by Robolectric) use
+  it, because these tests are a third large JVM beside Gradle and Kotlin.
 - `gradleProperties: [name: 'value']` adds `-Pname=value`, for example to build a test package of its own. Names that
   start with `signing` are refused.
 - Android user home is a writable directory in the workspace, with the worker's `debug.keystore` mounted
@@ -40,6 +44,7 @@ only that task, for example `nativeAndroidCi`; learn-chess and cloud-cost-widget
 **Evidence.** Each listed output is copied into `evidence/` and archived:
 
 - `junit/<module>/` from `<module>/build/test-results/<task>/*.xml`, for each `unitTestTasks` entry.
+  An entry names one task, or a list of tasks whose test classes differ.
 - `lint/<module>/` from `<module>/build/reports/lint-results-debug.{xml,html,sarif,txt}`; the XML report is required.
 - `apk/debug/<module>/` from `<module>/build/outputs/apk/debug/*.apk`.
 - `apk/androidTest/<module>/` from `<module>/build/outputs/apk/androidTest/debug/*.apk`.

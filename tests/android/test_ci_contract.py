@@ -124,7 +124,12 @@ class AndroidCiContractTest(unittest.TestCase):
         self.assertIn("def resourceArgs(int memoryGb = 6)", limits)
         self.assertIn("if (memoryGb < 6 || memoryGb > 10)", limits)
         jobs = {path.parent.parent.name: path.read_text() for path in (ROOT / "Jenkinsfile/android").glob("*/ci/Jenkinsfile")}
-        self.assertEqual(["bluetoothfinder", "learn-chess"], sorted(name for name, text in jobs.items() if "memoryGb:" in text))
+        pages = ["beepbeep", "bluetoothfinder", "ijing-learning", "learn-chess", "learn-go-board-game", "taiwan-weather"]
+        self.assertEqual(pages, sorted(name for name, text in jobs.items() if "memoryGb:" in text))
+        listed = {name for name, text in jobs.items() if "':app:testDebugPages'" in text}
+        self.assertEqual(set(pages) - {"learn-chess"}, listed)  # nativeAndroidCi of learn-chess runs its page tests.
+        for name in set(pages) - {"bluetoothfinder"}:  # Its summaryScript reads the results of the page tests itself.
+            self.assertIn("'app': ['testDebugUnitTest', 'testDebugPages']", jobs[name])
 
     def test_project_properties_are_opt_in_and_never_name_signing(self):
         self.assertIn("gradleProperties    : (cfg.gradleProperties ?: [:]) as Map", STEP)
@@ -333,6 +338,21 @@ chmod +x "$3/bin/python"
         })
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assert_evidence(expected)
+
+    def test_a_module_can_have_the_results_of_two_test_tasks(self):
+        self.assertIn('([] + tasks).collect { task -> "${module}:${task}" }', STEP)
+        settings = {
+            "DEBUG_APK_MODULES": "", "ANDROID_TEST_MODULES": "", "LINT_MODULES": "", "FLAT_APP_EVIDENCE": "false",
+            "UNIT_TEST_TASKS": "app:testDebugUnitTest app:testDebugPages",
+        }
+        unit = self.add("app/build/test-results/testDebugUnitTest/TEST-a.xml", "junit/app/TEST-a.xml", "unit tests")
+        result = self.collect(settings)
+        self.assertEqual(result.returncode, 1, "The results of the page tests are missing")
+        pages = self.add("app/build/test-results/testDebugPages/TEST-b.xml", "junit/app/TEST-b.xml", "page tests")
+        result = self.collect(settings)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        for archive, content in (unit, pages):
+            self.assertEqual(content, (self.evidence / archive).read_bytes())
 
     def skip_ci(self, previous):
         result = self.run_bash(SKIP_CI, self.source, {"PREVIOUS_COMMIT": previous})

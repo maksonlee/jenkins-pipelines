@@ -11,9 +11,11 @@ dependencyUpdates(
             ':tools:content-validator:test',
             ':tools:content-validator:run',
             ':app:testDebugUnitTest',
+            ':app:testDebugPages',
             ':app:lintDebug',
             ':app:assembleDebug',
             ':app:assembleDebugAndroidTest'
-        ]
+        ],
+        memoryGb: 8
     ]
 )

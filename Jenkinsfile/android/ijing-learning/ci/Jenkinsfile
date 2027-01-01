@@ -3,9 +3,13 @@
 androidCi(
     repo: 'ijing-learning',
     branch: 'main',
-    gradleTasks: [':app:testDebugUnitTest', ':app:lintDebug', ':app:assembleDebug', ':app:assembleDebugAndroidTest'],
+    gradleTasks: [
+        ':app:testDebugUnitTest', ':app:testDebugPages', ':app:lintDebug', ':app:assembleDebug',
+        ':app:assembleDebugAndroidTest'
+    ],
+    memoryGb: 8, // The page tests are a third large JVM beside Gradle and Kotlin.
     debugApkModules: ['app'],
     androidTestModules: ['app'],
     lintModules: ['app'],
-    unitTestTasks: ['app': 'testDebugUnitTest']
+    unitTestTasks: ['app': ['testDebugUnitTest', 'testDebugPages']]
 )
