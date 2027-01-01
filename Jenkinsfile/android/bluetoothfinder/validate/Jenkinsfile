@@ -1,0 +1,33 @@
+@Library('jenkins-shared-lib') _
+
+// The complete validation of every pushed revision of maksonlee/bluetoothfinder 2.x, with the phones of this agent and
+// the emulators (docs/testing.md there): what tool/test/run_all_tests.sh --full does in a working copy. gradleTasks are
+// those of the CI job, host_gate.GRADLE_TASKS of the project. MODE full-release is the one for a release candidate.
+// The microphone check is no part of it: somebody has to ask for it, in the project.
+androidValidation(
+    repo: 'bluetoothfinder',
+    branch: '2.x',
+    gradleTasks: [
+        ':app:testDebugUnitTest',
+        ':app:testReleaseUnitTest',
+        ':app:lintDebug',
+        ':app:lintRelease',
+        ':app:assembleDebug',
+        ':app:assembleDebugAndroidTest',
+        ':app:compileReleaseKotlin',
+        ':app:compileReleaseJavaWithJavac',
+        ':app:processReleaseResources',
+        ':app:processReleaseMainManifest',
+        ':app:testDebugPages'
+    ],
+    memoryGb: 8, // The page tests are a third large JVM beside Gradle and Kotlin.
+    gradleProperties: [isolatedTestApp: 'true'],
+    debugApkModules: ['app'],
+    androidTestModules: ['app'],
+    lintModules: ['app'],
+    unitTestTasks: ['app': ['testDebugUnitTest', 'testReleaseUnitTest']],
+    // Which phones and emulators this agent has, outside of any checkout (docs/android.md).
+    deviceConfig: '/home/administrator/jenkins/bluetoothfinder-devices/test-devices.json',
+    timeoutMinutes: 60,
+    deviceTimeoutMinutes: 240
+)

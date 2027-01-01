@@ -8,6 +8,7 @@ dependencyUpdates(
     upgrade: [
         gradleTasks: [
             ':app:testDebugUnitTest',
+            ':app:testReleaseUnitTest',
             ':app:lintDebug',
             ':app:lintRelease',
             ':app:assembleDebug',

@@ -76,6 +76,7 @@ def jobDescriptions = [
 // (admin, unity, web, backstage, artifactory) are not declared here and must exist before the seed runs.
 def standaloneJobs = [
     [job: 'admin/pipelines-ci', description: 'Offline checks of maksonlee/jenkins-pipelines after every push to main: Python tests and a Groovy syntax check of the library, the Job DSL and all Jenkinsfiles.'],
+    [job: 'android/bluetoothfinder/validate', description: 'Complete validation of every pushed revision of maksonlee/bluetoothfinder 2.x with the phones of the agent and the emulators. Triggered by GitHub pushes, one build for each. Green only for a complete pass; unstable when something could not run. Uses no signing material and no microphone.'],
     [job: 'unity/math-runner-android-build-in-docker', description: 'Builds, verifies, archives and fingerprints the signed Math Runner Android App Bundle in the sealed Unity worker image.'],
     [job: 'unity/math-runner-play-internal', description: 'Publishes a verified Math Runner AAB from the build job to Google Play Internal testing after a manual approval.'],
     [job: 'web/calvinlee-portal/deploy', description: 'Manual deployment of maksonlee/calvinlee-portal to its origin: verify-only, stage-only or activate-production.'],

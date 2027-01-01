@@ -33,10 +33,23 @@ module_evidence_directory() {
     fi
 }
 
+declare -A collected=()
 read -r -a unit_test_tasks <<< "$NATIVE_ANDROID_UNIT_TEST_TASKS"
 for unit_test_task in "${unit_test_tasks[@]}"; do
     IFS=: read -r module task <<< "$unit_test_task"
-    copy_outputs "junit/$module" "$module/build/test-results/$task"/*.xml
+    results=("$module/build/test-results/$task"/*.xml)
+    destination="junit/$module"
+    # Two variants of a module run the same classes, whose files have the same names.
+    for result in "${results[@]}"; do
+        if [[ -n "${collected["$module/${result##*/}"]:-}" ]]; then
+            destination="junit/$module/$task"
+            break
+        fi
+    done
+    for result in "${results[@]}"; do
+        collected["$module/${result##*/}"]=1
+    done
+    copy_outputs "$destination" "${results[@]}"
 done
 
 read -r -a lint_modules <<< "$NATIVE_ANDROID_LINT_MODULES"

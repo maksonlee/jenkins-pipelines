@@ -142,7 +142,8 @@ class AndroidCiContractTest(unittest.TestCase):
         job = (ROOT / "Jenkinsfile/android/bluetoothfinder/ci/Jenkinsfile").read_text()
         for setting in ("gradleProperties: [isolatedTestApp: 'true']", "trace: true", "summaryScript: 'tool/test/ci_host_gate.py'"):
             self.assertIn(setting, job)
-        for task in ("testDebugUnitTest", "testDebugPages", "lintRelease", "compileReleaseKotlin", "processReleaseMainManifest"):
+        self.assertIn("unitTestTasks: ['app': ['testDebugUnitTest', 'testReleaseUnitTest']]", job)
+        for task in ("testDebugUnitTest", "testReleaseUnitTest", "testDebugPages", "lintRelease", "compileReleaseKotlin", "processReleaseMainManifest"):
             self.assertIn(f"':app:{task}'", job)
         self.assertNotRegex(job, r"':app:(bundle|package|assemble)Release")
 
@@ -323,6 +324,20 @@ chmod +x "$3/bin/python"
         self.assert_evidence(expected)
 
         result = self.collect(CLOUD_COST_WIDGETS, gradle_exit=1)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assert_evidence(expected)
+
+    def test_variants_with_the_same_classes_keep_their_own_results(self):
+        config = {"DEBUG_APK_MODULES": "app", "ANDROID_TEST_MODULES": "", "LINT_MODULES": "", "FLAT_APP_EVIDENCE": "false",
+                  "UNIT_TEST_TASKS": "app:testDebugUnitTest app:testReleaseUnitTest app:testDebugPages"}
+        expected = [
+            self.add("app/build/test-results/testDebugUnitTest/TEST-A.xml", "junit/app/TEST-A.xml", "debug A"),
+            self.add("app/build/test-results/testReleaseUnitTest/TEST-A.xml", "junit/app/testReleaseUnitTest/TEST-A.xml", "release A"),
+            self.add("app/build/test-results/testReleaseUnitTest/TEST-B.xml", "junit/app/testReleaseUnitTest/TEST-B.xml", "release B"),
+            self.add("app/build/test-results/testDebugPages/TEST-Pages.xml", "junit/app/TEST-Pages.xml", "pages"),
+            self.add("app/build/outputs/apk/debug/app-debug.apk", "apk/debug/app/app-debug.apk", "app"),
+        ]
+        result = self.collect(config)
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assert_evidence(expected)
 
