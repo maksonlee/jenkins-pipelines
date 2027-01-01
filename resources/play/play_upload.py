@@ -271,7 +271,13 @@ def sync_listing_metadata(token: str, package_name: str, edit_id: str, metadata_
                     print(f'Kept existing Play {image_type} image(s) for {language_dir.name}.')
                     continue
             else:
-                play_api.request_json('DELETE', base + path, token=token)
+                # Google Play sometimes fails an upload, and a POST is never repeated: send only what has changed.
+                current = listing_image_hashes(token, base + path)
+                if current == image_hashes(images):
+                    print(f'Play already has the {len(images)} {image_type} image(s) for {language_dir.name}.')
+                    continue
+                if current:
+                    play_api.request_json('DELETE', base + path, token=token)
             for image in images:
                 play_api.request_json('POST', upload_base + path + '?uploadType=media', token=token,
                                       data=image.read_bytes(), content_type=content_type_for_image(image))

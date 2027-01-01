@@ -55,7 +55,7 @@ The store listing sits beside the release notes in the Play metadata directory:
   `default-language.txt`.
 
 A project that sets `publishListingsWithRelease: true` sends that listing in the same edit as each release: the text
-of every language that has it, each image type present (replacing that type's set on Play) and the app details
+of every language that has it, each image type present whose set on Play differs (replacing that set) and the app details
 present. Without it, a release sends the bundle and its release notes only. The native guarded Internal modes keep
 their own rules ([android.md](android.md#androidrelease-androidreporelease)).
 
