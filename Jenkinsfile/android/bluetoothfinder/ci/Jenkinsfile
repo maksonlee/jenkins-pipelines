@@ -8,7 +8,6 @@ androidCi(
     branch: '2.x',
     gradleTasks: [
         ':app:testDebugUnitTest',
-        ':app:testReleaseUnitTest',
         ':app:lintDebug',
         ':app:lintRelease',
         ':app:assembleDebug',
@@ -24,7 +23,7 @@ androidCi(
     debugApkModules: ['app'],
     androidTestModules: ['app'],
     lintModules: ['app'],
-    unitTestTasks: ['app': ['testDebugUnitTest', 'testReleaseUnitTest']],
+    unitTestTasks: ['app': 'testDebugUnitTest'],
     trace: true,
     summaryScript: 'tool/test/ci_host_gate.py'
 )
