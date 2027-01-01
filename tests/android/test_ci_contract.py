@@ -117,6 +117,15 @@ class AndroidCiContractTest(unittest.TestCase):
         self.assertEqual(sorted(name for name, text in jobs.items() if "kotlinInProcess: true" in text),
                          ["chinese-almanac", "cloud-cost-widgets", "taiwan-weather"])
 
+    def test_more_memory_is_opt_in_and_bounded(self):
+        self.assertIn("memoryGb            : (cfg.memoryGb ?: 6) as int", STEP)
+        self.assertIn("buildContainer.resourceArgs(config.memoryGb)", STEP)
+        limits = (ROOT / "vars/buildContainer.groovy").read_text()
+        self.assertIn("def resourceArgs(int memoryGb = 6)", limits)
+        self.assertIn("if (memoryGb < 6 || memoryGb > 10)", limits)
+        jobs = {path.parent.parent.name: path.read_text() for path in (ROOT / "Jenkinsfile/android").glob("*/ci/Jenkinsfile")}
+        self.assertEqual(["bluetoothfinder"], sorted(name for name, text in jobs.items() if "memoryGb:" in text))
+
     def test_project_properties_are_opt_in_and_never_name_signing(self):
         self.assertIn("gradleProperties    : (cfg.gradleProperties ?: [:]) as Map", STEP)
         self.assertIn("name.toString().toLowerCase().startsWith('signing')", STEP)
@@ -128,7 +137,7 @@ class AndroidCiContractTest(unittest.TestCase):
         job = (ROOT / "Jenkinsfile/android/bluetoothfinder/ci/Jenkinsfile").read_text()
         for setting in ("gradleProperties: [isolatedTestApp: 'true']", "trace: true", "summaryScript: 'tool/test/ci_host_gate.py'"):
             self.assertIn(setting, job)
-        for task in ("testDebugUnitTest", "lintRelease", "compileReleaseKotlin", "processReleaseMainManifest"):
+        for task in ("testDebugUnitTest", "testDebugPages", "lintRelease", "compileReleaseKotlin", "processReleaseMainManifest"):
             self.assertIn(f"':app:{task}'", job)
         self.assertNotRegex(job, r"':app:(bundle|package|assemble)Release")
 

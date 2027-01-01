@@ -15,7 +15,9 @@ dependencyUpdates(
             ':app:compileReleaseKotlin',
             ':app:compileReleaseJavaWithJavac',
             ':app:processReleaseResources',
-            ':app:processReleaseMainManifest'
-        ]
+            ':app:processReleaseMainManifest',
+            ':app:testDebugPages'
+        ],
+        memoryGb: 8
     ]
 )

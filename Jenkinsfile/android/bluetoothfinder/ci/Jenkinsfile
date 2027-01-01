@@ -15,8 +15,10 @@ androidCi(
         ':app:compileReleaseKotlin',
         ':app:compileReleaseJavaWithJavac',
         ':app:processReleaseResources',
-        ':app:processReleaseMainManifest'
+        ':app:processReleaseMainManifest',
+        ':app:testDebugPages'
     ],
+    memoryGb: 8, // The page tests are a third large JVM beside Gradle and Kotlin.
     gradleProperties: [isolatedTestApp: 'true'],
     debugApkModules: ['app'],
     androidTestModules: ['app'],

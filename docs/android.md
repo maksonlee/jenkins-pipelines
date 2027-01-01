@@ -25,6 +25,8 @@ It then runs `./gradlew <gradleTasks> --continue --console=plain --no-daemon` in
 - `kotlinInProcess: true` adds `-Pkotlin.compiler.execution.strategy=in-process`. Kotlin then compiles inside the
   Gradle process, without a separate Kotlin daemon that inherits the Gradle heap, so a project with a large Gradle
   heap stays within the container's 6 GB limit. The project's own settings are unchanged.
+- `memoryGb: 8` raises the container's memory limit for one project, from 6 to 10 GB; its `dependencies` job takes the
+  same value in `upgrade`. bluetoothfinder uses it, because its page tests are a third large JVM beside Gradle and Kotlin.
 - `gradleProperties: [name: 'value']` adds `-Pname=value`, for example to build a test package of its own. Names that
   start with `signing` are refused.
 - Android user home is a writable directory in the workspace, with the worker's `debug.keystore` mounted

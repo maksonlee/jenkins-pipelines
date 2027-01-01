@@ -10,6 +10,7 @@
 // commits since the previous build all say [skip ci] or [ci skip] is recorded as NOT_BUILT.
 // With kotlinInProcess, Kotlin compiles inside the Gradle process instead of a separate Kotlin daemon, so a project
 // whose Gradle heap is large still fits the shared container memory limit.
+// memoryGb raises that limit for one project (default 6).
 // With gradleProperties, project properties are passed as -P arguments, for example a test build of its own package.
 // With pythonSuites, the project's Python unittest suites run first, in the pinned Python image; a failing suite
 // fails the build and the Gradle tasks still run.
@@ -197,6 +198,7 @@ def androidCiConfig(Map cfg) {
         gradleTasks         : (cfg.gradleTasks ?: ['nativeAndroidCi']) as List,
         maxWorkers          : cfg.maxWorkers,
         kotlinInProcess     : cfg.kotlinInProcess == true,
+        memoryGb            : (cfg.memoryGb ?: 6) as int,
         gradleProperties    : (cfg.gradleProperties ?: [:]) as Map,
         debugApkModules     : (cfg.debugApkModules ?: []) as List,
         androidTestModules  : (cfg.androidTestModules ?: []) as List,
@@ -309,7 +311,7 @@ def androidCiBuild(Map config) {
     def androidUserHome = "${pwd()}/android-user-home"
     // AGP writes preferences and lock files alongside the read-only keystore.
     sh 'mkdir -p -- android-user-home'
-    def args = buildContainer.resourceArgs() + [
+    def args = buildContainer.resourceArgs(config.memoryGb) + [
         "--mount type=bind,src=${cache}/gradle,dst=/home/ubuntu/.gradle",
         "--mount type=bind,src=${cache}/flutter-android-sdk,dst=/home/ubuntu/Android,readonly",
         "--mount 'type=bind,src=/home/administrator/.android/debug.keystore,dst=${androidUserHome}/debug.keystore,readonly'"

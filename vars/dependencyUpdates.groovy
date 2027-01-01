@@ -11,8 +11,8 @@
 // makes the build unstable; a report that cannot be made fails it.
 //
 // With upgrade, the job then applies the report to gradle/libs.versions.toml and the Gradle wrapper (upgrade.py),
-// runs the project's CI Gradle tasks (the same gradleTasks, maxWorkers and kotlinInProcess as its androidCi job) and,
-// when they pass, commits the changed files as Jenkins and pushes them to the branch, where the project's CI runs.
+// runs the project's CI Gradle tasks (the same gradleTasks, maxWorkers, kotlinInProcess and memoryGb as its androidCi
+// job) and, when they pass, commits the changed files as Jenkins and pushes them to the branch, where the project's CI runs.
 // When they fail, the items are tried one at a time, each on top of those that passed, and the last set that passed is
 // pushed. Nothing is pushed that the tasks did not pass with, and a push that is not a fast-forward is refused. Nothing
 // is signed or uploaded. See docs/jobs.md.
@@ -117,7 +117,8 @@ def dependencyUpdatesConfig(Map cfg) {
     def upgrade = cfg.upgrade ? [
         gradleTasks    : (cfg.upgrade.gradleTasks ?: []) as List,
         maxWorkers     : cfg.upgrade.maxWorkers,
-        kotlinInProcess: cfg.upgrade.kotlinInProcess == true
+        kotlinInProcess: cfg.upgrade.kotlinInProcess == true,
+        memoryGb       : (cfg.upgrade.memoryGb ?: 6) as int
     ] : null
     def config = [
         repo         : cfg.repo as String,
@@ -229,7 +230,7 @@ def dependencyUpgradeVerify(Map config, String gradleDir, String attempt) {
     def cache = '/home/administrator/jenkins/android-cache'
     def workspace = pwd()
     def androidUserHome = "${workspace}/android-user-home"
-    def args = buildContainer.resourceArgs() + [
+    def args = buildContainer.resourceArgs(config.upgrade.memoryGb) + [
         "--mount type=bind,src=${cache}/gradle,dst=/home/ubuntu/.gradle",
         "--mount type=bind,src=${cache}/flutter-android-sdk,dst=/home/ubuntu/Android,readonly",
         "--mount 'type=bind,src=/home/administrator/.android/debug.keystore,dst=${androidUserHome}/debug.keystore,readonly'"

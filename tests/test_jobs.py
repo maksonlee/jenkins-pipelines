@@ -225,7 +225,7 @@ class JobDefinitionTest(unittest.TestCase):
             tasks = re.search(r"gradleTasks: \[(.*?)\]", text, re.S)
             workers = re.search(r"maxWorkers: (\d+)", text)
             return (re.findall(r"'([^']+)'", tasks.group(1)) if tasks else None,
-                    workers.group(1) if workers else None, "kotlinInProcess: true" in text)
+                    workers.group(1) if workers else None, "kotlinInProcess: true" in text, re.findall(r"memoryGb: (\d+)", text))
 
         upgrading = set()
         for folder, roles, repo, kind in entries():

@@ -262,7 +262,7 @@ reads no credential besides the checkout key; with it, see **Upgrade** below.
   `SdkConstants.GRADLE_LATEST_VERSION` in `com.android.tools:common` from Google's Maven repository, whose version is
   AGP's plus 23.0.0 (AGP 9.5.3: 32.5.3, Gradle 9.6.0). If it cannot be read, the item says so and still counts.
 - **Upgrade.** A native Android app whose Jenkinsfile sets `upgrade: [gradleTasks: ..., maxWorkers: ...,
-  kotlinInProcess: ...]` (the values of its `ci` Jenkinsfile; `tests/test_jobs.py` keeps them equal) also applies the
+  kotlinInProcess: ..., memoryGb: ...]` (the values of its `ci` Jenkinsfile; `tests/test_jobs.py` keeps them equal) also applies the
   report: beepbeep, bluetoothfinder, chinese-almanac, cloud-cost-widgets, float-level, headshot-maker-android,
   ijing-learning, learn-chess and learn-go-board-game. `summarize.py` writes the counted items to
   `reports/updates.json`, and `upgrade.py` changes their versions in `gradle/libs.versions.toml`: the `[versions]`
